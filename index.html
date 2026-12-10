@@ -290,9 +290,12 @@
       }
 
       const state = {
+        storeOpen: true,
+        closedMessage: "we are close for now",
+        scheduleNote: "We are open at 4pm up 2am and close Saturday.",
         viewMode: "customer",
         customerTab: "menu",
-        staffTab: "active",
+        staffTab: "stock",
         selectedCategory: "All",
         searchQuery: "",
         menu: MENU_ITEMS.map((i) => ({ ...i })),
@@ -382,6 +385,7 @@
           if (state.staffSession) {
             await verifyStaffRole();
           }
+          await loadStoreStatus();
           await syncPublicMenuAvailability();
           await loadPublicPaymentMethods();
           if (!silent) render();
@@ -390,6 +394,40 @@
           state.connectionNotice = "Supabase client error: " + (err && err.message ? err.message : "check URL/key");
           render();
         }
+      }
+
+      async function loadStoreStatus() {
+        if (!supabaseClient) return;
+        try {
+          const { data, error } = await supabaseClient
+            .from("store_status")
+            .select("is_open, closed_message, schedule_note")
+            .eq("id", 1)
+            .single();
+          if (!error && data) {
+            state.storeOpen = data.is_open !== false;
+            if (data.closed_message) state.closedMessage = data.closed_message;
+            if (data.schedule_note) state.scheduleNote = data.schedule_note;
+          }
+        } catch (_err) {}
+      }
+
+      async function staffToggleStoreOpen(nextOpen) {
+        if (supabaseClient && state.liveMode) {
+          try {
+            const { error } = await supabaseClient.rpc("staff_set_store_open", {
+              p_is_open: nextOpen,
+              p_closed_message: state.closedMessage,
+              p_schedule_note: state.scheduleNote
+            });
+            if (error) throw error;
+          } catch (err) {
+            setToast("Could not update store open/close status: " + err.message);
+            return;
+          }
+        }
+        state.storeOpen = nextOpen;
+        setToast(nextOpen ? "Store is now OPEN for customers." : "Store is now CLOSED (customers see: \"" + state.closedMessage + "\").");
       }
 
       async function syncPublicMenuAvailability() {
@@ -482,6 +520,8 @@
           const role = data === "manager" || data === "cashier" ? data : "unauthorized";
           state.staffRole = role;
           if (role === "manager" || role === "cashier") {
+            state.viewMode = "staff";
+            state.staffTab = "stock";
             await loadStaffOrders();
           }
           return role;
@@ -522,13 +562,17 @@
       }
 
       function openFlavorModal(item) {
-        if (!item.available) return;
+        if (!item.available || !state.storeOpen) return;
         state.flavorModalItem = item;
         state.pickedFlavors = [];
         render();
       }
 
       function addToCart(item, flavorsArray) {
+        if (!state.storeOpen) {
+          setToast(state.closedMessage + " — " + state.scheduleNote);
+          return;
+        }
         const flavorString = item.requires_flavor ? flavorsArray.join(", ") : "";
         const cartKey = item.sku + "::" + flavorString;
         const existing = state.cart.find((c) => c.cartKey === cartKey);
@@ -583,6 +627,11 @@
       async function handleCustomerCheckoutSubmit(e) {
         e.preventDefault();
         state.checkoutError = "";
+        if (!state.storeOpen) {
+          state.checkoutError = state.closedMessage + " — " + state.scheduleNote;
+          render();
+          return;
+        }
         const form = state.checkoutForm;
         const subtotal = getCartSubtotal();
         if (state.cart.length === 0) {
@@ -1033,7 +1082,9 @@
           <header class="sticky top-0 z-30 bg-[#12100e]/95 backdrop-blur border-b border-amber-500/20">
             <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
               <div>
-                <div class="text-[11px] uppercase tracking-wider text-amber-400 font-semibold">Maasin's OG • THC Burger Project PH</div>
+                <div class="text-[11px] uppercase tracking-wider text-amber-400 font-semibold">
+                  Maasin's OG • THC Burger Project PH • <span class="${state.storeOpen ? "text-emerald-400" : "text-rose-400"}">${state.storeOpen ? "OPEN" : "CLOSED"}</span>
+                </div>
                 <h1 class="text-lg font-extrabold tracking-tight text-white">THE HANGOVER CHEFS</h1>
               </div>
               <div class="flex items-center gap-2">
@@ -1093,7 +1144,7 @@
             ${state.viewMode === "customer" ? renderCustomerView(filteredMenu) : renderStaffView(activeStaffOrders, historyStaffOrders)}
           </main>
 
-          ${state.viewMode === "customer" && state.customerTab === "menu" && cartCount > 0 && !state.checkoutOpen ? `
+          ${state.viewMode === "customer" && state.storeOpen && state.customerTab === "menu" && cartCount > 0 && !state.checkoutOpen ? `
             <div class="fixed bottom-0 inset-x-0 z-30 bg-[#181512]/95 border-t border-amber-500/40 backdrop-blur">
               <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
                 <div>
@@ -1226,6 +1277,27 @@
           `;
         }
 
+        if (!state.storeOpen) {
+          return `
+            <div class="rounded-2xl bg-stone-900/95 border border-rose-500/40 p-7 text-center space-y-4">
+              <div class="inline-block px-3 py-1 rounded-full bg-rose-950 text-rose-300 border border-rose-800/60 text-xs font-extrabold uppercase tracking-wider">
+                Store Closed
+              </div>
+              <h2 class="text-2xl font-extrabold text-white">${state.closedMessage || "we are close for now"}</h2>
+              <p class="text-sm text-amber-300 font-semibold">${state.scheduleNote || "We are open at 4pm up 2am and close Saturday."}</p>
+              <div class="pt-2 flex flex-wrap justify-center gap-2">
+                <button id="btn-go-orders-closed" class="tap-target px-4 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 text-xs font-bold">
+                  Check Existing Order
+                </button>
+                <a href="${state.messengerUrl || DEFAULT_MESSENGER_URL}" target="_blank" rel="noopener noreferrer"
+                  class="tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-extrabold flex items-center">
+                  Message Cashier
+                </a>
+              </div>
+            </div>
+          `;
+        }
+
         return `
           <div class="space-y-4">
             <div class="flex flex-col sm:flex-row gap-2">
@@ -1325,7 +1397,7 @@
             <form id="form-staff-login" class="rounded-2xl bg-stone-900 border border-stone-800 p-5 space-y-4 max-w-md mx-auto">
               <div>
                 <h2 class="text-lg font-extrabold text-white">Staff Sign In</h2>
-                <p class="text-xs text-stone-400 mt-1">Role access is verified directly in Supabase via <code>staff_current_role()</code>.</p>
+                <p class="text-xs text-stone-400 mt-1">Signed-in cashiers automatically enter the menu & store controls.</p>
               </div>
               <div>
                 <label class="block text-xs font-bold text-stone-300 mb-1">Staff Email</label>
@@ -1372,6 +1444,11 @@
             </div>
 
             <div class="grid grid-cols-3 gap-2">
+              <button id="stab-stock" class="tap-target rounded-xl text-xs font-extrabold ${
+                state.staffTab === "stock" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
+              }">
+                Menu & Pay (${state.menu.length})
+              </button>
               <button id="stab-active" class="tap-target rounded-xl text-xs font-extrabold ${
                 state.staffTab === "active" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
               }">
@@ -1382,18 +1459,13 @@
               }">
                 Order History (${historyOrders.length})
               </button>
-              <button id="stab-stock" class="tap-target rounded-xl text-xs font-extrabold ${
-                state.staffTab === "stock" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
-              }">
-                Menu & Pay (${state.menu.length})
-              </button>
             </div>
 
             ${state.staffLoading ? `<div class="text-xs text-amber-300">Loading orders...</div>` : ""}
 
+            ${state.staffTab === "stock" ? renderMenuStockList() : ""}
             ${state.staffTab === "active" ? renderActiveOrdersList(activeOrders) : ""}
             ${state.staffTab === "history" ? renderHistoryOrdersList(historyOrders) : ""}
-            ${state.staffTab === "stock" ? renderMenuStockList() : ""}
           </div>
         `;
       }
@@ -1570,6 +1642,19 @@
         const methodsList = ["cash", "gcash", "maribank"].map((k) => state.paymentMethods[k]).filter(Boolean);
         return `
           <div class="space-y-4">
+            <div class="rounded-2xl bg-stone-900 border border-amber-500/40 p-4 flex items-center justify-between gap-3">
+              <div>
+                <div class="text-xs uppercase tracking-wider font-extrabold text-amber-400">Store Open / Close Status</div>
+                <div class="text-sm font-bold text-white mt-0.5">${state.storeOpen ? "Store is currently OPEN" : "Store is currently CLOSED"}</div>
+                <div class="text-xs text-stone-400">${state.scheduleNote}</div>
+              </div>
+              <button id="btn-toggle-store-open" data-next-open="${!state.storeOpen}" class="tap-target px-4 rounded-xl text-xs font-extrabold ${
+                state.storeOpen ? "bg-rose-700 hover:bg-rose-600 text-white" : "bg-emerald-600 hover:bg-emerald-500 text-white"
+              }">
+                ${state.storeOpen ? "Close Store" : "Open Store"}
+              </button>
+            </div>
+
             <div class="rounded-2xl bg-stone-900 border border-amber-500/30 p-4 space-y-2.5">
               <div class="text-xs uppercase tracking-wider font-extrabold text-amber-400">Payment Methods Availability</div>
               <p class="text-xs text-stone-400">Toggle which payment options customers can select at checkout.</p>
@@ -1875,6 +1960,14 @@
           };
         }
 
+        const btnGoOrdersClosed = document.getElementById("btn-go-orders-closed");
+        if (btnGoOrdersClosed) {
+          btnGoOrdersClosed.onclick = () => {
+            state.customerTab = "orders";
+            render();
+          };
+        }
+
         const btnSettings = document.getElementById("btn-open-settings");
         if (btnSettings) btnSettings.onclick = () => { state.settingsError = ""; state.settingsOpen = true; render(); };
 
@@ -2143,6 +2236,14 @@
 
         const hStat = document.getElementById("select-history-status");
         if (hStat) hStat.onchange = (e) => { state.historyStatusFilter = e.target.value; render(); };
+
+        const btnToggleStore = document.getElementById("btn-toggle-store-open");
+        if (btnToggleStore) {
+          btnToggleStore.onclick = () => {
+            const nextOpen = btnToggleStore.getAttribute("data-next-open") === "true";
+            staffToggleStoreOpen(nextOpen);
+          };
+        }
 
         document.querySelectorAll(".btn-toggle-pm").forEach((btn) => {
           btn.onclick = () => {
