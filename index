@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>THE HANGOVER CHEFS — THC Burger Project PH</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    body {
+      background-color: #12100e;
+      color: #f8f5ef;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .tap-target {
+      min-height: 48px;
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-[#12100e] text-[#f8f5ef] pb-28">
+  <div id="app"></div>
+
+  <script>
+    (function () {
+      const STORAGE_KEYS = {
+        ORDERS: "thc_customer_orders",
+        SB_URL: "thc_sb_url",
+        SB_KEY: "thc_sb_anon_key",
+        MESSENGER_URL: "thc_messenger_url"
+      };
+
+      const DEFAULT_SB_URL = "https://urkfayyrpmgcqfmsgshu.supabase.co";
+      const DEFAULT_MESSENGER_URL = "https://m.me/";
+
+      const WING_FLAVORS = [
+        "Original",
+        "Buffalo",
+        "Cheesy",
+        "Volcano",
+        "Creamy",
+        "Buttered Garlic",
+        "Yangnyeom",
+        "Jack Daniels",
+        "Snow Cheese"
+      ];
+
+      const DELIVERY_LOCATIONS = [
+        { name: "Maasin", fee: 30 },
+        { name: "Pacu", fee: 40 },
+        { name: "Kanturing", fee: 40 },
+        { name: "Basak", fee: 40 },
+        { name: "Soro-Soro", fee: 50 },
+        { name: "Pugaling", fee: 50 },
+        { name: "Monte Cueva", fee: 50 },
+        { name: "Lib-og", fee: 50 },
+        { name: "Nasaug", fee: 60 },
+        { name: "Ibarra", fee: 60 },
+        { name: "Badiang", fee: 60 },
+        { name: "Slem Village", fee: 70 },
+        { name: "Estrella", fee: 70 },
+        { name: "Maria Clara", fee: 70 },
+        { name: "Rizal", fee: 70 },
+        { name: "Mahayahay", fee: 70 },
+        { name: "Sagpon", fee: 80 },
+        { name: "Sudlonon Macla", fee: 80 },
+        { name: "Pasay", fee: 90 },
+        { name: "Manhilo", fee: 90 },
+        { name: "Dongon", fee: 100 },
+        { name: "Bagtican", fee: 100 },
+        { name: "Ichon", fee: 100 },
+        { name: "Cambooc", fee: 100 },
+        { name: "Bugo", fee: 100 },
+        { name: "Tam-is", fee: 120 },
+        { name: "Sumayod", fee: 130 },
+        { name: "Amparo", fee: 150 },
+        { name: "Hantag", fee: 150 },
+        { name: "Tawid", fee: 150 },
+        { name: "Laboon", fee: 150 },
+        { name: "Mabini", fee: 180 },
+        { name: "San Joaquin", fee: 200 },
+        { name: "Guadalupe", fee: 200 },
+        { name: "Libhu", fee: 200 },
+        { name: "Panan-awan", fee: 200 },
+        { name: "San Jose", fee: 200 },
+        { name: "Macrohon", fee: 250 },
+        { name: "Bantig", fee: 250 }
+      ];
+
+      const MENU_ITEMS = [
+        { sku: "BWF-CHICKEN-AIOLI", name: "Chicken Aioli Burger", category: "Burger w/ Fries", price: 140, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
+        { sku: "BWF-BEEF", name: "Beef Burger", category: "Burger w/ Fries", price: 120, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
+        { sku: "BWF-SPICY-BEEF", name: "Spicy Beef Burger", category: "Burger w/ Fries", price: 140, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
+        { sku: "BWF-CHEESY", name: "Cheesy Burger", category: "Burger w/ Fries", price: 140, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
+        { sku: "BWF-SALT-CITY", name: "Salt City Burger", category: "Burger w/ Fries", price: 140, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
+        { sku: "BWF-ALOHA", name: "Aloha", category: "Burger w/ Fries", price: 150, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
+        { sku: "BWF-TEXAS-BBQ", name: "Texas BBQ", category: "Burger w/ Fries", price: 170, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
+        { sku: "BWF-POUND-FOR-POUND", name: "Pound for Pound", category: "Burger w/ Fries", price: 210, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
+        { sku: "BWF-TRIPPLE-DOUBLE", name: "Tripple Double", category: "Burger w/ Fries", price: 300, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
+
+        { sku: "FRIES-PLAIN", name: "Plain", category: "Fries", price: 100, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Fries." },
+        { sku: "FRIES-VEGETARIAN", name: "Vegetarian", category: "Fries", price: 130, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Fries." },
+        { sku: "FRIES-EVERYTHING-BUT-CHEESE", name: "Everything But Cheese", category: "Fries", price: 120, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Fries." },
+        { sku: "FRIES-OVERLOAD", name: "Fries Overload", category: "Fries", price: 150, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Fries." },
+        { sku: "FRIES-CHICKEN-CHEESE", name: "Chicken Cheese Fries", category: "Fries", price: 150, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Fries." },
+        { sku: "FRIES-BACON", name: "Bacon Fries", category: "Fries", price: 150, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Fries." },
+        { sku: "FRIES-HUNGARIAN", name: "Hungarian Fries", category: "Fries", price: 150, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Fries." },
+
+        { sku: "SILOG-CHICKFIL", name: "Chickfilsilog", category: "Silog", price: 140, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Silog." },
+        { sku: "SILOG-LIEMPO", name: "Liemposilog", category: "Silog", price: 170, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Silog." },
+        { sku: "SILOG-CHICKS", name: "Chicksilog", category: "Silog", price: 150, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Silog." },
+        { sku: "SILOG-CORNED", name: "Cornedsilog", category: "Silog", price: 150, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Silog." },
+        { sku: "SILOG-SPAM", name: "Spamsilog", category: "Silog", price: 150, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Silog." },
+        { sku: "SILOG-BACON", name: "Baconsilog", category: "Silog", price: 150, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Silog." },
+        { sku: "SILOG-HUNGARIAN", name: "Hungariansilog", category: "Silog", price: 140, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Silog." },
+        { sku: "SILOG-SISIG", name: "Sisigsilog", category: "Silog", price: 170, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Silog." },
+        { sku: "SILOG-KAWALI", name: "Kawalisilog", category: "Silog", price: 170, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Silog." },
+
+        { sku: "RICE-KAWALI", name: "Kawali", category: "Ricemeal", price: 140, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Ricemeal." },
+        { sku: "RICE-SISIG-BAGNET", name: "Sisig Bagnet", category: "Ricemeal", price: 150, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Ricemeal." },
+        { sku: "RICE-CHICKEN-FILLET", name: "Chicken Fillet", category: "Ricemeal", price: 130, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Ricemeal." },
+        { sku: "RICE-HUNGARIAN", name: "Hungarian", category: "Ricemeal", price: 110, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Ricemeal." },
+        { sku: "RICE-CREAMY-BURGERSTEAK", name: "Creamy Burgersteak", category: "Ricemeal", price: 130, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Ricemeal." },
+
+        { sku: "WOMBO-C1", name: "C1 (1pc Burger, 2pcs Wings and Fries)", category: "Wombo Combo", price: 250, requires_flavor: true, flavor_count: 1, available: true, stock_qty: null, desc: "1pc Burger, 2pcs Wings and Fries. Choose 1 wing flavor." },
+        { sku: "WOMBO-C2", name: "C2 (2pcs Burger, 6pcs Wings and Fries)", category: "Wombo Combo", price: 420, requires_flavor: true, flavor_count: 1, available: true, stock_qty: null, desc: "2pcs Burger, 6pcs Wings and Fries. Choose 1 wing flavor." },
+        { sku: "WOMBO-C3", name: "C3 (4pcs Wings and Fries)", category: "Wombo Combo", price: 200, requires_flavor: true, flavor_count: 1, available: true, stock_qty: null, desc: "4pcs Wings and Fries. Choose 1 wing flavor." },
+
+        { sku: "WINGS-2PC-STUDENT", name: "2 Pcs Wings (Student Meals)", category: "Flavored Wings & Platters", price: 69, requires_flavor: true, flavor_count: 1, available: true, stock_qty: null, desc: "2 pcs (Student Meals). Choose 1 flavor." },
+        { sku: "WINGS-3PC-RICEMEAL", name: "3 Pcs Wings (Rice Meal)", category: "Flavored Wings & Platters", price: 130, requires_flavor: true, flavor_count: 1, available: true, stock_qty: null, desc: "3 pcs (Rice Meal). Choose 1 flavor." },
+        { sku: "WINGS-PLATTER-7PC", name: "Platter (2 Flavors • 7 Pcs)", category: "Flavored Wings & Platters", price: 250, requires_flavor: true, flavor_count: 2, available: true, stock_qty: null, desc: "2 flavors • 7 pcs." },
+        { sku: "WINGS-BARKADA-14PC", name: "Barkada (4 Flavors • 14 Pcs)", category: "Flavored Wings & Platters", price: 490, requires_flavor: true, flavor_count: 4, available: true, stock_qty: null, desc: "4 flavors • 14 pcs." },
+        { sku: "WINGS-FAMILY-28PC", name: "Family (6 Flavors • 28 Pcs)", category: "Flavored Wings & Platters", price: 950, requires_flavor: true, flavor_count: 6, available: true, stock_qty: null, desc: "6 flavors • 28 pcs." },
+
+        { sku: "ADDON-SAUCE-FLAVOR", name: "Per Sauce Flavor", category: "Add Ons", price: 50, requires_flavor: true, flavor_count: 1, available: true, stock_qty: null, desc: "Add on sauce flavor." },
+        { sku: "ADDON-RICE", name: "Rice", category: "Add Ons", price: 25, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Add on rice." }
+      ];
+
+      const CATEGORIES = [
+        "All",
+        "Burger w/ Fries",
+        "Flavored Wings & Platters",
+        "Silog",
+        "Ricemeal",
+        "Fries",
+        "Wombo Combo",
+        "Add Ons"
+      ];
+
+      const HISTORY_STATUSES = [
+        "completed",
+        "Delivered",
+        "cancelled",
+        "Cancelled"
+      ];
+
+      const DEMO_ORDERS = [
+        {
+          id: "demo-1001",
+          order_number: "THC-1001",
+          tracking_token: "11111111-1111-4111-8111-111111111001",
+          customer_name: "Marco Santos",
+          phone: "09175550101",
+          order_type: "delivery",
+          delivery_location: "Maasin",
+          delivery_address: "14 Rizal Street, Maasin City",
+          notes: "",
+          status: "pending",
+          food_subtotal: 610,
+          delivery_fee_estimate: 30,
+          delivery_fee: null,
+          delivery_fee_confirmed: false,
+          final_total: null,
+          payment_method: "maribank",
+          payment_status: "pending",
+          payment_reference: "MB-884120",
+          payment_proof_path: null,
+          payment_verification_note: null,
+          created_at: new Date(Date.now() - 18 * 60000).toISOString(),
+          items: [
+            { product_name: "Beef Burger", flavor: null, quantity: 1, unit_price: 120, subtotal: 120 },
+            { product_name: "Barkada (4 Flavors • 14 Pcs)", flavor: "Cheesy, Volcano, Buttered Garlic, Snow Cheese", quantity: 1, unit_price: 490, subtotal: 490 }
+          ],
+          payment_history: [
+            { payment_method: "maribank", payment_status: "pending", reference_number: "MB-884120", details: "MariBank payment awaiting cashier verification", created_at: new Date(Date.now() - 18 * 60000).toISOString() }
+          ]
+        },
+        {
+          id: "demo-1002",
+          order_number: "THC-1002",
+          tracking_token: "11111111-1111-4111-8111-111111111002",
+          customer_name: "Jessa Reyes",
+          phone: "09185550102",
+          order_type: "pickup",
+          delivery_location: null,
+          delivery_address: null,
+          notes: "",
+          status: "preparing",
+          food_subtotal: 380,
+          delivery_fee_estimate: 0,
+          delivery_fee: 0,
+          delivery_fee_confirmed: true,
+          final_total: 380,
+          payment_method: "gcash",
+          payment_status: "paid",
+          payment_reference: "GC-302918",
+          payment_proof_path: null,
+          payment_verification_note: "Verified by cashier",
+          created_at: new Date(Date.now() - 42 * 60000).toISOString(),
+          items: [
+            { product_name: "C1 (1pc Burger, 2pcs Wings and Fries)", flavor: "Yangnyeom", quantity: 1, unit_price: 250, subtotal: 250 },
+            { product_name: "3 Pcs Wings (Rice Meal)", flavor: "Buffalo", quantity: 1, unit_price: 130, subtotal: 130 }
+          ],
+          payment_history: [
+            { payment_method: "gcash", payment_status: "paid", reference_number: "GC-302918", details: "Verified by cashier", created_at: new Date(Date.now() - 35 * 60000).toISOString() }
+          ]
+        },
+        {
+          id: "demo-0998",
+          order_number: "THC-0998",
+          tracking_token: "11111111-1111-4111-8111-111111110998",
+          customer_name: "Carlo Mendoza",
+          phone: "09195550103",
+          order_type: "delivery",
+          delivery_location: "Kanturing",
+          delivery_address: "88 National Highway, Kanturing",
+          notes: "",
+          status: "completed",
+          food_subtotal: 140,
+          delivery_fee_estimate: 40,
+          delivery_fee: 40,
+          delivery_fee_confirmed: true,
+          final_total: 180,
+          payment_method: "cash",
+          payment_status: "paid",
+          payment_reference: null,
+          payment_proof_path: null,
+          payment_verification_note: "Cash collected",
+          created_at: new Date(Date.now() - 3 * 3600000).toISOString(),
+          items: [
+            { product_name: "Chicken Aioli Burger", flavor: null, quantity: 1, unit_price: 140, subtotal: 140 }
+          ],
+          payment_history: [
+            { payment_method: "cash", payment_status: "paid", reference_number: null, details: "Cash collected", created_at: new Date(Date.now() - 2.5 * 3600000).toISOString() }
+          ]
+        },
+        {
+          id: "demo-0997",
+          order_number: "THC-0997",
+          tracking_token: "11111111-1111-4111-8111-111111110997",
+          customer_name: "Bea Lim",
+          phone: "09205550104",
+          order_type: "pickup",
+          delivery_location: null,
+          delivery_address: null,
+          notes: "",
+          status: "cancelled",
+          food_subtotal: 170,
+          delivery_fee_estimate: 0,
+          delivery_fee: 0,
+          delivery_fee_confirmed: true,
+          final_total: 170,
+          payment_method: "maribank",
+          payment_status: "rejected",
+          payment_reference: "MB-000111",
+          payment_proof_path: null,
+          payment_verification_note: "Reference not found",
+          created_at: new Date(Date.now() - 5 * 3600000).toISOString(),
+          items: [
+            { product_name: "Sisigsilog", flavor: null, quantity: 1, unit_price: 170, subtotal: 170 }
+          ],
+          payment_history: [
+            { payment_method: "maribank", payment_status: "rejected", reference_number: "MB-000111", details: "Reference not found", created_at: new Date(Date.now() - 4.8 * 3600000).toISOString() }
+          ]
+        }
+      ];
+
+      function readJsonStorage(key, fallback) {
+        try {
+          const raw = localStorage.getItem(key);
+          if (!raw) return fallback;
+          const parsed = JSON.parse(raw);
+          return parsed ?? fallback;
+        } catch (_err) {
+          return fallback;
+        }
+      }
+
+      function writeJsonStorage(key, value) {
+        try {
+          localStorage.setItem(key, JSON.stringify(value));
+        } catch (_err) {}
+      }
+
+      function formatPeso(amount) {
+        if (amount === null || amount === undefined || Number.isNaN(Number(amount))) {
+          return "Pending confirmation";
+        }
+        return "₱" + Number(amount).toLocaleString("en-PH", {
+          minimumFractionDigits: Number(amount) % 1 === 0 ? 0 : 2,
+          maximumFractionDigits: 2
+        });
+      }
+
+      function paymentLabel(method) {
+        if (method === "maribank") return "MariBank";
+        if (method === "gcash") return "GCash";
+        if (method === "cash") return "Cash";
+        return method || "—";
+      }
+
+      function statusBadgeClass(status) {
+        const s = String(status || "").toLowerCase();
+        if (s === "completed" || s === "delivered") return "bg-emerald-950/80 text-emerald-300 border-emerald-700/60";
+        if (s === "cancelled" || s === "canceled") return "bg-rose-950/80 text-rose-300 border-rose-700/60";
+        if (s === "preparing" || s === "ready" || s === "out_for_delivery" || s === "on the way" || s === "rider assigned") {
+          return "bg-sky-950/80 text-sky-300 border-sky-700/60";
+        }
+        if (s === "confirmed") return "bg-amber-950/80 text-amber-300 border-amber-700/60";
+        return "bg-stone-800 text-stone-200 border-stone-600";
+      }
+
+      function isHistoryStatus(status) {
+        return HISTORY_STATUSES.includes(String(status || ""));
+      }
+
+      function looksLikeServiceRoleKey(key) {
+        if (!key) return false;
+        if (/service_role/i.test(key)) return true;
+        try {
+          const parts = key.split(".");
+          if (parts.length === 3) {
+            const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+            if (payload && payload.role === "service_role") return true;
+          }
+        } catch (_e) {}
+        return false;
+      }
+
+      const state = {
+        viewMode: "customer",
+        customerTab: "menu",
+        staffTab: "active",
+        selectedCategory: "All",
+        searchQuery: "",
+        menu: MENU_ITEMS.map((i) => ({ ...i })),
+        cart: [],
+        flavorModalItem: null,
+        pickedFlavors: [],
+        checkoutOpen: false,
+        checkoutForm: {
+          orderType: "pickup",
+          customerName: "",
+          phone: "",
+          deliveryLocation: "Maasin",
+          deliveryAddress: "",
+          paymentMethod: "cash",
+          paymentReference: "",
+          notes: "",
+          proofFile: null
+        },
+        submittingOrder: false,
+        checkoutError: "",
+        lastOrderReceipt: null,
+        paymentInstructions: {
+          gcash: "Send payment via GCash and enter your reference number.",
+          maribank: "Send payment via MariBank InstaPay and enter your reference number."
+        },
+        customerOrders: readJsonStorage(STORAGE_KEYS.ORDERS, []),
+        lookupTokenInput: "",
+        trackedOrderDetail: null,
+        trackingLoading: false,
+        trackingMessage: "",
+        sbUrl: localStorage.getItem(STORAGE_KEYS.SB_URL) || DEFAULT_SB_URL,
+        sbAnonKey: localStorage.getItem(STORAGE_KEYS.SB_KEY) || "sb_publishable_Z1SYBoavkxWZuq01LM-8eA_2-v-Wuwp",
+        messengerUrl: localStorage.getItem(STORAGE_KEYS.MESSENGER_URL) || DEFAULT_MESSENGER_URL,
+        settingsOpen: false,
+        settingsError: "",
+        liveMode: false,
+        connectionNotice: "Preview mode active with THC Burger Project PH menu. Connect Supabase Anon Key for live orders & staff login.",
+        staffSession: null,
+        staffRole: null,
+        staffAuthError: "",
+        staffEmail: "",
+        staffPassword: "",
+        staffLoading: false,
+        staffOrders: DEMO_ORDERS.map((o) => ({ ...o })),
+        historySearch: "",
+        historyPaymentFilter: "all",
+        historyStatusFilter: "all",
+        feeDrafts: {},
+        rejectNoteDrafts: {},
+        toastMessage: ""
+      };
+
+      let supabaseClient = null;
+
+      function setToast(msg) {
+        state.toastMessage = msg;
+        render();
+        if (msg) {
+          clearTimeout(window.__thcToastTimer);
+          window.__thcToastTimer = setTimeout(() => {
+            state.toastMessage = "";
+            render();
+          }, 3600);
+        }
+      }
+
+      async function initSupabase(silent) {
+        const url = (state.sbUrl || "").trim();
+        const key = (state.sbAnonKey || "").trim();
+        if (!url || !key) {
+          supabaseClient = null;
+          state.liveMode = false;
+          render();
+          return;
+        }
+        if (looksLikeServiceRoleKey(key)) {
+          supabaseClient = null;
+          state.liveMode = false;
+          state.settingsError = "Blocked: Do NOT enter a service_role or secret key. Use only the public anon/publishable key.";
+          render();
+          return;
+        }
+        try {
+          supabaseClient = window.supabase.createClient(url, key);
+          state.liveMode = true;
+          state.settingsError = "";
+          state.connectionNotice = "Connected to Supabase (" + url + ").";
+          const { data: sessData } = await supabaseClient.auth.getSession();
+          state.staffSession = sessData && sessData.session ? sessData.session : null;
+          if (state.staffSession) {
+            await verifyStaffRole();
+          }
+          await syncPublicMenuAvailability();
+          await loadPublicPaymentInstructions();
+          if (!silent) render();
+        } catch (err) {
+          state.liveMode = false;
+          state.connectionNotice = "Supabase client error: " + (err && err.message ? err.message : "check URL/key");
+          render();
+        }
+      }
+
+      async function syncPublicMenuAvailability() {
+        if (!supabaseClient) return;
+        try {
+          const { data, error } = await supabaseClient.rpc("public_product_availability");
+          if (error || !Array.isArray(data)) return;
+          const availMap = {};
+          data.forEach((row) => {
+            if (row && row.sku) {
+              availMap[row.sku] = {
+                available: row.available !== false,
+                stock_qty: row.stock_qty ?? null
+              };
+            }
+          });
+          state.menu = state.menu.map((item) => {
+            if (Object.prototype.hasOwnProperty.call(availMap, item.sku)) {
+              return {
+                ...item,
+                available: availMap[item.sku].available,
+                stock_qty: availMap[item.sku].stock_qty
+              };
+            }
+            return item;
+          });
+        } catch (_err) {}
+      }
+
+      async function loadPublicPaymentInstructions() {
+        if (!supabaseClient) return;
+        try {
+          const { data: gcashData } = await supabaseClient.rpc("public_payment_instructions", { p_payment_method: "gcash" });
+          const { data: mariData } = await supabaseClient.rpc("public_payment_instructions", { p_payment_method: "maribank" });
+          if (typeof gcashData === "string" && gcashData.trim()) {
+            state.paymentInstructions.gcash = gcashData.trim();
+          }
+          if (typeof mariData === "string" && mariData.trim()) {
+            state.paymentInstructions.maribank = mariData.trim();
+          }
+        } catch (_err) {}
+      }
+
+      async function verifyStaffRole() {
+        if (!supabaseClient || !state.staffSession) {
+          state.staffRole = null;
+          return null;
+        }
+        try {
+          const { data, error } = await supabaseClient.rpc("staff_current_role");
+          if (error) {
+            state.staffRole = "unauthorized";
+            return "unauthorized";
+          }
+          const role = data === "manager" || data === "cashier" ? data : "unauthorized";
+          state.staffRole = role;
+          if (role === "manager" || role === "cashier") {
+            await loadStaffOrders();
+          }
+          return role;
+        } catch (_err) {
+          state.staffRole = "unauthorized";
+          return "unauthorized";
+        }
+      }
+
+      async function loadStaffOrders() {
+        if (!supabaseClient || !["manager", "cashier"].includes(state.staffRole)) return;
+        state.staffLoading = true;
+        render();
+        try {
+          const { data: activeData, error: activeErr } = await supabaseClient.rpc("staff_workflow_orders", { p_include_history: false });
+          const { data: histData, error: histErr } = await supabaseClient.rpc("staff_workflow_orders", { p_include_history: true });
+          if (!activeErr && !histErr && Array.isArray(activeData) && Array.isArray(histData)) {
+            const combined = [...activeData, ...histData];
+            const seen = new Set();
+            state.staffOrders = combined.filter((o) => {
+              const key = String(o.order_number || o.id);
+              if (seen.has(key)) return false;
+              seen.add(key);
+              return true;
+            });
+          } else {
+            const { data: fallbackData, error: fbErr } = await supabaseClient.rpc("staff_list_orders");
+            if (!fbErr && Array.isArray(fallbackData)) {
+              state.staffOrders = fallbackData;
+            }
+          }
+        } catch (err) {
+          setToast("Could not load staff orders: " + (err.message || "unknown error"));
+        } finally {
+          state.staffLoading = false;
+          render();
+        }
+      }
+
+      function openFlavorModal(item) {
+        if (!item.available) return;
+        state.flavorModalItem = item;
+        state.pickedFlavors = [];
+        render();
+      }
+
+      function addToCart(item, flavorsArray) {
+        const flavorString = item.requires_flavor ? flavorsArray.join(", ") : "";
+        const cartKey = item.sku + "::" + flavorString;
+        const existing = state.cart.find((c) => c.cartKey === cartKey);
+        if (existing) {
+          existing.quantity = Math.min(99, existing.quantity + 1);
+        } else {
+          state.cart.push({
+            cartKey,
+            sku: item.sku,
+            name: item.name,
+            price: Number(item.price),
+            requires_flavor: Boolean(item.requires_flavor),
+            flavor: flavorString,
+            quantity: 1
+          });
+        }
+        state.flavorModalItem = null;
+        state.pickedFlavors = [];
+        setToast("Added " + item.name + (flavorString ? " (" + flavorString + ")" : ""));
+      }
+
+      function updateCartQty(cartKey, delta) {
+        const idx = state.cart.findIndex((c) => c.cartKey === cartKey);
+        if (idx === -1) return;
+        const nextQty = state.cart[idx].quantity + delta;
+        if (nextQty <= 0) {
+          state.cart.splice(idx, 1);
+        } else {
+          state.cart[idx].quantity = Math.min(99, nextQty);
+        }
+        render();
+      }
+
+      function getCartSubtotal() {
+        return state.cart.reduce((sum, item) => sum + Number(item.price) * Number(item.quantity), 0);
+      }
+
+      function getEstimatedDeliveryFee() {
+        if (state.checkoutForm.orderType !== "delivery") return 0;
+        const loc = DELIVERY_LOCATIONS.find((l) => l.name === state.checkoutForm.deliveryLocation);
+        return loc ? loc.fee : 0;
+      }
+
+      function saveCustomerOrderToHistory(record) {
+        const existing = readJsonStorage(STORAGE_KEYS.ORDERS, []);
+        const filtered = existing.filter((x) => x.order_number !== record.order_number);
+        const updated = [record, ...filtered].slice(0, 30);
+        state.customerOrders = updated;
+        writeJsonStorage(STORAGE_KEYS.ORDERS, updated);
+      }
+
+      async function handleCustomerCheckoutSubmit(e) {
+        e.preventDefault();
+        state.checkoutError = "";
+        const form = state.checkoutForm;
+        const subtotal = getCartSubtotal();
+        if (state.cart.length === 0) {
+          state.checkoutError = "Your cart is empty.";
+          render();
+          return;
+        }
+        if (!form.customerName.trim() || form.customerName.trim().length < 2) {
+          state.checkoutError = "Please enter your name.";
+          render();
+          return;
+        }
+        if (!form.phone.trim() || form.phone.trim().length < 7) {
+          state.checkoutError = "Please enter a valid contact number.";
+          render();
+          return;
+        }
+        if (form.orderType === "delivery") {
+          if (!form.deliveryLocation) {
+            state.checkoutError = "Please select a delivery location.";
+            render();
+            return;
+          }
+          if (!form.deliveryAddress.trim() || form.deliveryAddress.trim().length < 8) {
+            state.checkoutError = "Please enter your delivery address (house/street/landmark).";
+            render();
+            return;
+          }
+        }
+        if (form.paymentMethod !== "cash" && !form.paymentReference.trim()) {
+          state.checkoutError = "Please enter your " + paymentLabel(form.paymentMethod) + " reference number.";
+          render();
+          return;
+        }
+
+        state.submittingOrder = true;
+        render();
+
+        const payloadItems = state.cart.map((c) => ({
+          sku: c.sku,
+          quantity: c.quantity,
+          flavor: c.flavor || ""
+        }));
+
+        const selectedMethod = form.paymentMethod;
+        const estFee = getEstimatedDeliveryFee();
+
+        try {
+          if (supabaseClient && state.liveMode) {
+            const rpcParams = {
+              p_customer_name: form.customerName.trim(),
+              p_phone: form.phone.trim(),
+              p_order_type: form.orderType,
+              p_payment_method: selectedMethod,
+              p_items: payloadItems,
+              p_delivery_address: form.orderType === "delivery" ? form.deliveryAddress.trim() : null,
+              p_delivery_location: form.orderType === "delivery" ? form.deliveryLocation : null,
+              p_notes: form.notes.trim() || null,
+              p_payment_reference: selectedMethod !== "cash" ? form.paymentReference.trim() : null
+            };
+
+            let orderNumber = "";
+            let trackingToken = "";
+
+            const { data: trackedRes, error: trackedErr } = await supabaseClient.rpc(
+              "submit_customer_order_with_tracking",
+              rpcParams
+            );
+
+            if (!trackedErr && trackedRes) {
+              orderNumber = String(trackedRes.order_number || "");
+              trackingToken = String(trackedRes.tracking_token || "");
+            } else {
+              const { data: legacyRes, error: legacyErr } = await supabaseClient.rpc("submit_customer_order", {
+                p_customer_name: rpcParams.p_customer_name,
+                p_phone: rpcParams.p_phone,
+                p_order_type: rpcParams.p_order_type,
+                p_payment_method: rpcParams.p_payment_method,
+                p_items: rpcParams.p_items,
+                p_delivery_address: rpcParams.p_delivery_address,
+                p_delivery_location: rpcParams.p_delivery_location,
+                p_notes: rpcParams.p_notes
+              });
+              if (legacyErr) throw legacyErr;
+              const row = Array.isArray(legacyRes) ? legacyRes[0] : legacyRes;
+              orderNumber = row && row.order_number ? String(row.order_number) : "ORDER-" + Date.now();
+              trackingToken = "";
+            }
+
+            if (trackingToken && form.proofFile && selectedMethod !== "cash") {
+              const cleanName = (form.proofFile.name || "receipt.jpg").replace(/[^a-zA-Z0-9._-]/g, "_");
+              const objectPath = trackingToken + "/" + Date.now() + "-" + cleanName;
+              const { error: upErr } = await supabaseClient.storage
+                .from("payment-proofs")
+                .upload(objectPath, form.proofFile, { upsert: false });
+              if (!upErr) {
+                await supabaseClient.rpc("customer_attach_payment_proof", {
+                  p_tracking_token: trackingToken,
+                  p_object_path: objectPath
+                });
+              }
+            }
+
+            const receipt = {
+              order_number: orderNumber,
+              tracking_token: trackingToken,
+              created_at: new Date().toISOString(),
+              order_type: form.orderType,
+              payment_method: selectedMethod,
+              payment_status: selectedMethod === "cash" ? "unpaid" : "pending",
+              food_subtotal: subtotal,
+              delivery_fee_estimate: form.orderType === "delivery" ? estFee : 0,
+              delivery_fee: form.orderType === "pickup" ? 0 : null,
+              delivery_fee_confirmed: form.orderType === "pickup",
+              final_total: form.orderType === "pickup" ? subtotal : null,
+              summary: state.cart.map((c) => c.quantity + "x " + c.name + (c.flavor ? " [" + c.flavor + "]" : "")).join(", ")
+            };
+
+            state.lastOrderReceipt = receipt;
+            saveCustomerOrderToHistory(receipt);
+            if (trackingToken) {
+              state.lookupTokenInput = trackingToken;
+              await fetchCustomerTracking(trackingToken);
+            }
+          } else {
+            const fakeNum = "THC-" + String(Math.floor(1050 + Math.random() * 8900));
+            const fakeToken = "trk-" + Date.now();
+            const newOrder = {
+              id: fakeToken,
+              order_number: fakeNum,
+              tracking_token: fakeToken,
+              customer_name: form.customerName.trim(),
+              phone: form.phone.trim(),
+              order_type: form.orderType,
+              delivery_location: form.orderType === "delivery" ? form.deliveryLocation : null,
+              delivery_address: form.orderType === "delivery" ? form.deliveryAddress.trim() : null,
+              notes: form.notes.trim(),
+              status: "pending",
+              food_subtotal: subtotal,
+              delivery_fee_estimate: form.orderType === "delivery" ? estFee : 0,
+              delivery_fee: form.orderType === "pickup" ? 0 : null,
+              delivery_fee_confirmed: form.orderType === "pickup",
+              final_total: form.orderType === "pickup" ? subtotal : null,
+              payment_method: selectedMethod,
+              payment_status: selectedMethod === "cash" ? "unpaid" : "pending",
+              payment_reference: selectedMethod !== "cash" ? form.paymentReference.trim() : null,
+              payment_proof_path: form.proofFile ? form.proofFile.name : null,
+              payment_verification_note: null,
+              created_at: new Date().toISOString(),
+              items: state.cart.map((c) => ({
+                product_name: c.name,
+                flavor: c.flavor || null,
+                quantity: c.quantity,
+                unit_price: c.price,
+                subtotal: c.price * c.quantity
+              })),
+              payment_history: [
+                {
+                  payment_method: selectedMethod,
+                  payment_status: selectedMethod === "cash" ? "unpaid" : "pending",
+                  reference_number: selectedMethod !== "cash" ? form.paymentReference.trim() : null,
+                  details: selectedMethod === "cash" ? "Cash due upon pickup/delivery" : "Awaiting cashier verification",
+                  created_at: new Date().toISOString()
+                }
+              ]
+            };
+            state.staffOrders = [newOrder, ...state.staffOrders];
+            const receipt = {
+              order_number: newOrder.order_number,
+              tracking_token: newOrder.tracking_token,
+              created_at: newOrder.created_at,
+              order_type: newOrder.order_type,
+              payment_method: selectedMethod,
+              payment_status: newOrder.payment_status,
+              food_subtotal: subtotal,
+              delivery_fee_estimate: newOrder.delivery_fee_estimate,
+              delivery_fee: newOrder.delivery_fee,
+              delivery_fee_confirmed: newOrder.delivery_fee_confirmed,
+              final_total: newOrder.final_total,
+              summary: state.cart.map((c) => c.quantity + "x " + c.name + (c.flavor ? " [" + c.flavor + "]" : "")).join(", ")
+            };
+            state.lastOrderReceipt = receipt;
+            state.trackedOrderDetail = newOrder;
+            saveCustomerOrderToHistory(receipt);
+          }
+
+          state.cart = [];
+          state.checkoutOpen = false;
+          state.checkoutForm.paymentReference = "";
+          state.checkoutForm.proofFile = null;
+          state.checkoutForm.notes = "";
+          state.customerTab = "orders";
+          setToast("Order submitted! Saved to your Orders / History.");
+        } catch (err) {
+          state.checkoutError = err && err.message ?
