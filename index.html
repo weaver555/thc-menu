@@ -93,6 +93,36 @@
         { name: "Bantig", fee: 250 }
       ];
 
+      const DEFAULT_PAYMENT_METHODS = {
+        cash: {
+          method: "cash",
+          label: "Cash",
+          available: true,
+          account_name: null,
+          account_hint: null,
+          qr_url: null,
+          instructions: "Pay exact cash upon pickup or delivery."
+        },
+        gcash: {
+          method: "gcash",
+          label: "GCash",
+          available: false,
+          account_name: null,
+          account_hint: null,
+          qr_url: null,
+          instructions: "GCash is temporarily unavailable. Please choose MariBank or Cash."
+        },
+        maribank: {
+          method: "maribank",
+          label: "MariBank",
+          available: true,
+          account_name: "MASAYUKI LOQUIAS",
+          account_hint: "MariBank (****3321)",
+          qr_url: "maribank-qr.jpg",
+          instructions: "Scan the MariBank InstaPay QR code below, then enter your InstaPay reference number."
+        }
+      };
+
       const MENU_ITEMS = [
         { sku: "BWF-CHICKEN-AIOLI", name: "Chicken Aioli Burger", category: "Burger w/ Fries", price: 140, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
         { sku: "BWF-BEEF", name: "Beef Burger", category: "Burger w/ Fries", price: 120, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
@@ -190,94 +220,6 @@
           payment_history: [
             { payment_method: "maribank", payment_status: "pending", reference_number: "MB-884120", details: "MariBank payment awaiting cashier verification", created_at: new Date(Date.now() - 18 * 60000).toISOString() }
           ]
-        },
-        {
-          id: "demo-1002",
-          order_number: "THC-1002",
-          tracking_token: "11111111-1111-4111-8111-111111111002",
-          customer_name: "Jessa Reyes",
-          phone: "09185550102",
-          order_type: "pickup",
-          delivery_location: null,
-          delivery_address: null,
-          notes: "",
-          status: "preparing",
-          food_subtotal: 380,
-          delivery_fee_estimate: 0,
-          delivery_fee: 0,
-          delivery_fee_confirmed: true,
-          final_total: 380,
-          payment_method: "gcash",
-          payment_status: "paid",
-          payment_reference: "GC-302918",
-          payment_proof_path: null,
-          payment_verification_note: "Verified by cashier",
-          created_at: new Date(Date.now() - 42 * 60000).toISOString(),
-          items: [
-            { product_name: "C1 (1pc Burger, 2pcs Wings and Fries)", flavor: "Yangnyeom", quantity: 1, unit_price: 250, subtotal: 250 },
-            { product_name: "3 Pcs Wings (Rice Meal)", flavor: "Buffalo", quantity: 1, unit_price: 130, subtotal: 130 }
-          ],
-          payment_history: [
-            { payment_method: "gcash", payment_status: "paid", reference_number: "GC-302918", details: "Verified by cashier", created_at: new Date(Date.now() - 35 * 60000).toISOString() }
-          ]
-        },
-        {
-          id: "demo-0998",
-          order_number: "THC-0998",
-          tracking_token: "11111111-1111-4111-8111-111111110998",
-          customer_name: "Carlo Mendoza",
-          phone: "09195550103",
-          order_type: "delivery",
-          delivery_location: "Kanturing",
-          delivery_address: "88 National Highway, Kanturing",
-          notes: "",
-          status: "completed",
-          food_subtotal: 140,
-          delivery_fee_estimate: 40,
-          delivery_fee: 40,
-          delivery_fee_confirmed: true,
-          final_total: 180,
-          payment_method: "cash",
-          payment_status: "paid",
-          payment_reference: null,
-          payment_proof_path: null,
-          payment_verification_note: "Cash collected",
-          created_at: new Date(Date.now() - 3 * 3600000).toISOString(),
-          items: [
-            { product_name: "Chicken Aioli Burger", flavor: null, quantity: 1, unit_price: 140, subtotal: 140 }
-          ],
-          payment_history: [
-            { payment_method: "cash", payment_status: "paid", reference_number: null, details: "Cash collected", created_at: new Date(Date.now() - 2.5 * 3600000).toISOString() }
-          ]
-        },
-        {
-          id: "demo-0997",
-          order_number: "THC-0997",
-          tracking_token: "11111111-1111-4111-8111-111111110997",
-          customer_name: "Bea Lim",
-          phone: "09205550104",
-          order_type: "pickup",
-          delivery_location: null,
-          delivery_address: null,
-          notes: "",
-          status: "cancelled",
-          food_subtotal: 170,
-          delivery_fee_estimate: 0,
-          delivery_fee: 0,
-          delivery_fee_confirmed: true,
-          final_total: 170,
-          payment_method: "maribank",
-          payment_status: "rejected",
-          payment_reference: "MB-000111",
-          payment_proof_path: null,
-          payment_verification_note: "Reference not found",
-          created_at: new Date(Date.now() - 5 * 3600000).toISOString(),
-          items: [
-            { product_name: "Sisigsilog", flavor: null, quantity: 1, unit_price: 170, subtotal: 170 }
-          ],
-          payment_history: [
-            { payment_method: "maribank", payment_status: "rejected", reference_number: "MB-000111", details: "Reference not found", created_at: new Date(Date.now() - 4.8 * 3600000).toISOString() }
-          ]
         }
       ];
 
@@ -309,9 +251,13 @@
       }
 
       function paymentLabel(method) {
-        if (method === "maribank") return "MariBank";
-        if (method === "gcash") return "GCash";
-        if (method === "cash") return "Cash";
+        const key = String(method || "").toLowerCase();
+        if (state && state.paymentMethods && state.paymentMethods[key]) {
+          return state.paymentMethods[key].label;
+        }
+        if (key === "maribank") return "MariBank";
+        if (key === "gcash") return "GCash";
+        if (key === "cash") return "Cash";
         return method || "—";
       }
 
@@ -368,10 +314,7 @@
         submittingOrder: false,
         checkoutError: "",
         lastOrderReceipt: null,
-        paymentInstructions: {
-          gcash: "Send payment via GCash and enter your reference number.",
-          maribank: "Send payment via MariBank InstaPay and enter your reference number."
-        },
+        paymentMethods: JSON.parse(JSON.stringify(DEFAULT_PAYMENT_METHODS)),
         customerOrders: readJsonStorage(STORAGE_KEYS.ORDERS, []),
         lookupTokenInput: "",
         trackedOrderDetail: null,
@@ -440,7 +383,7 @@
             await verifyStaffRole();
           }
           await syncPublicMenuAvailability();
-          await loadPublicPaymentInstructions();
+          await loadPublicPaymentMethods();
           if (!silent) render();
         } catch (err) {
           state.liveMode = false;
@@ -476,18 +419,53 @@
         } catch (_err) {}
       }
 
-      async function loadPublicPaymentInstructions() {
+      async function loadPublicPaymentMethods() {
         if (!supabaseClient) return;
         try {
-          const { data: gcashData } = await supabaseClient.rpc("public_payment_instructions", { p_payment_method: "gcash" });
-          const { data: mariData } = await supabaseClient.rpc("public_payment_instructions", { p_payment_method: "maribank" });
-          if (typeof gcashData === "string" && gcashData.trim()) {
-            state.paymentInstructions.gcash = gcashData.trim();
-          }
-          if (typeof mariData === "string" && mariData.trim()) {
-            state.paymentInstructions.maribank = mariData.trim();
+          const { data, error } = await supabaseClient
+            .from("payment_methods")
+            .select("method, label, available, account_name, account_hint, qr_url, instructions");
+          if (!error && Array.isArray(data) && data.length > 0) {
+            data.forEach((row) => {
+              const key = String(row.method || "").toLowerCase();
+              if (key && state.paymentMethods[key]) {
+                state.paymentMethods[key] = {
+                  ...state.paymentMethods[key],
+                  label: row.label || state.paymentMethods[key].label,
+                  available: row.available !== false,
+                  account_name: row.account_name ?? state.paymentMethods[key].account_name,
+                  account_hint: row.account_hint ?? state.paymentMethods[key].account_hint,
+                  qr_url: row.qr_url ?? state.paymentMethods[key].qr_url,
+                  instructions: row.instructions || state.paymentMethods[key].instructions
+                };
+              }
+            });
+            const currentPm = state.checkoutForm.paymentMethod;
+            if (state.paymentMethods[currentPm] && !state.paymentMethods[currentPm].available) {
+              const firstAvail = ["cash", "maribank", "gcash"].find((m) => state.paymentMethods[m]?.available);
+              if (firstAvail) state.checkoutForm.paymentMethod = firstAvail;
+            }
           }
         } catch (_err) {}
+      }
+
+      async function staffTogglePaymentMethod(method, nextAvail) {
+        const key = String(method || "").toLowerCase();
+        if (!state.paymentMethods[key]) return;
+        if (supabaseClient && state.liveMode) {
+          try {
+            const { error } = await supabaseClient.rpc("staff_set_payment_method_availability", {
+              p_method: key,
+              p_available: nextAvail
+            });
+            if (error) throw error;
+          } catch (err) {
+            setToast("Could not update payment method: " + err.message);
+            return;
+          }
+        }
+        state.paymentMethods[key].available = nextAvail;
+        setToast(paymentLabel(key) + " is now " + (nextAvail ? "Available" : "Unavailable") + ".");
       }
 
       async function verifyStaffRole() {
@@ -634,6 +612,12 @@
             return;
           }
         }
+        const selectedPmObj = state.paymentMethods[form.paymentMethod];
+        if (!selectedPmObj || !selectedPmObj.available) {
+          state.checkoutError = paymentLabel(form.paymentMethod) + " is currently unavailable. Please choose an available payment method.";
+          render();
+          return;
+        }
         if (form.paymentMethod !== "cash" && !form.paymentReference.trim()) {
           state.checkoutError = "Please enter your " + paymentLabel(form.paymentMethod) + " reference number.";
           render();
@@ -761,15 +745,7 @@
                 unit_price: c.price,
                 subtotal: c.price * c.quantity
               })),
-              payment_history: [
-                {
-                  payment_method: selectedMethod,
-                  payment_status: selectedMethod === "cash" ? "unpaid" : "pending",
-                  reference_number: selectedMethod !== "cash" ? form.paymentReference.trim() : null,
-                  details: selectedMethod === "cash" ? "Cash due upon pickup/delivery" : "Awaiting cashier verification",
-                  created_at: new Date().toISOString()
-                }
-              ]
+              payment_history: []
             };
             state.staffOrders = [newOrder, ...state.staffOrders];
             const receipt = {
@@ -942,17 +918,7 @@
           return {
             ...o,
             payment_status: nextStatus,
-            payment_verification_note: note || (approved ? "Verified by cashier" : "Rejected by cashier"),
-            payment_history: [
-              ...(o.payment_history || []),
-              {
-                payment_method: o.payment_method,
-                payment_status: nextStatus,
-                reference_number: o.payment_reference,
-                details: note || (approved ? "Verified by cashier" : "Rejected by cashier"),
-                created_at: new Date().toISOString()
-              }
-            ]
+            payment_verification_note: note || (approved ? "Verified by cashier" : "Rejected by cashier")
           };
         });
         setToast(approved ? "Payment marked paid." : "Payment marked rejected.");
@@ -1158,7 +1124,7 @@
                 <h2 class="text-base font-extrabold text-white">Track Order / Order History</h2>
                 <p class="text-xs text-stone-400">Enter your tracking token or order number to check live status, confirmed delivery fee, and payment status.</p>
                 <div class="flex gap-2">
-                  <input id="input-lookup-token" type="text" value="${state.lookupTokenInput}" placeholder="Tracking token or e.g. THC-1001"
+                  <input id="input-lookup-token" type="text" value="${state.lookupTokenInput}" placeholder="Tracking token or e.g. 5"
                     class="tap-target flex-1 rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white focus:outline-none focus:border-amber-400" />
                   <button id="btn-lookup-order" class="tap-target px-4 rounded-xl bg-amber-500 text-stone-950 font-bold text-sm">
                     Track
@@ -1228,16 +1194,6 @@
                         <div class="flex justify-between text-stone-300 bg-stone-950/50 px-3 py-1.5 rounded-lg">
                           <span>${it.quantity}x ${it.product_name}${it.flavor ? " (" + it.flavor + ")" : ""}</span>
                           ${it.subtotal !== undefined ? `<span>${formatPeso(it.subtotal)}</span>` : ""}
-                        </div>
-                      `).join("")}
-                    </div>
-                  ` : ""}
-                  ${Array.isArray(activeTracked.events) && activeTracked.events.length > 0 ? `
-                    <div class="space-y-1.5 text-xs">
-                      <div class="font-bold text-stone-300">Updates</div>
-                      ${activeTracked.events.map((ev) => `
-                        <div class="border-l-2 border-amber-500 pl-2.5 py-0.5 text-stone-300">
-                          <span class="font-bold text-white">${ev.status}:</span> ${ev.message}
                         </div>
                       `).join("")}
                     </div>
@@ -1429,7 +1385,7 @@
               <button id="stab-stock" class="tap-target rounded-xl text-xs font-extrabold ${
                 state.staffTab === "stock" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
               }">
-                Menu Stock (${state.menu.length})
+                Menu & Pay (${state.menu.length})
               </button>
             </div>
 
@@ -1611,21 +1567,44 @@
       }
 
       function renderMenuStockList() {
+        const methodsList = ["cash", "gcash", "maribank"].map((k) => state.paymentMethods[k]).filter(Boolean);
         return `
-          <div class="rounded-2xl bg-stone-900 border border-stone-800 divide-y divide-stone-800">
-            ${state.menu.map((item) => `
-              <div class="p-3.5 flex items-center justify-between gap-3">
-                <div>
-                  <div class="text-sm font-bold text-white">${item.name}</div>
-                  <div class="text-xs text-stone-400">${item.category} • ${formatPeso(item.price)} • <code>${item.sku}</code></div>
-                </div>
-                <button data-stock-sku="${item.sku}" data-next-avail="${!item.available}" class="btn-toggle-stock tap-target px-3.5 rounded-xl text-xs font-extrabold ${
-                  item.available ? "bg-emerald-700 text-white" : "bg-stone-800 text-rose-300 border border-rose-800/60"
-                }">
-                  ${item.available ? "Available" : "Sold Out"}
-                </button>
+          <div class="space-y-4">
+            <div class="rounded-2xl bg-stone-900 border border-amber-500/30 p-4 space-y-2.5">
+              <div class="text-xs uppercase tracking-wider font-extrabold text-amber-400">Payment Methods Availability</div>
+              <p class="text-xs text-stone-400">Toggle which payment options customers can select at checkout.</p>
+              <div class="divide-y divide-stone-800">
+                ${methodsList.map((pm) => `
+                  <div class="py-2.5 flex items-center justify-between gap-3">
+                    <div>
+                      <div class="text-sm font-bold text-white">${pm.label}</div>
+                      <div class="text-xs text-stone-400">${pm.account_hint || (pm.method === "cash" ? "Cash on pickup / delivery" : "E-wallet / InstaPay")}</div>
+                    </div>
+                    <button data-pm-method="${pm.method}" data-next-avail="${!pm.available}" class="btn-toggle-pm tap-target px-3.5 rounded-xl text-xs font-extrabold ${
+                      pm.available ? "bg-emerald-700 text-white" : "bg-stone-800 text-rose-300 border border-rose-800/60"
+                    }">
+                      ${pm.available ? "Available" : "Unavailable"}
+                    </button>
+                  </div>
+                `).join("")}
               </div>
-            `).join("")}
+            </div>
+
+            <div class="rounded-2xl bg-stone-900 border border-stone-800 divide-y divide-stone-800">
+              ${state.menu.map((item) => `
+                <div class="p-3.5 flex items-center justify-between gap-3">
+                  <div>
+                    <div class="text-sm font-bold text-white">${item.name}</div>
+                    <div class="text-xs text-stone-400">${item.category} • ${formatPeso(item.price)} • <code>${item.sku}</code></div>
+                  </div>
+                  <button data-stock-sku="${item.sku}" data-next-avail="${!item.available}" class="btn-toggle-stock tap-target px-3.5 rounded-xl text-xs font-extrabold ${
+                    item.available ? "bg-emerald-700 text-white" : "bg-stone-800 text-rose-300 border border-rose-800/60"
+                  }">
+                    ${item.available ? "Available" : "Sold Out"}
+                  </button>
+                </div>
+              `).join("")}
+            </div>
           </div>
         `;
       }
@@ -1673,6 +1652,7 @@
         if (!state.checkoutOpen) return "";
         const f = state.checkoutForm;
         const isDelivery = f.orderType === "delivery";
+        const activePmObj = state.paymentMethods[f.paymentMethod] || DEFAULT_PAYMENT_METHODS.cash;
         const isElectronic = f.paymentMethod === "gcash" || f.paymentMethod === "maribank";
 
         return `
@@ -1749,21 +1729,48 @@
               <div class="space-y-2">
                 <label class="block text-xs font-bold text-stone-300">Payment Method *</label>
                 <div class="grid grid-cols-3 gap-2">
-                  ${["cash", "gcash", "maribank"].map((pm) => `
-                    <button type="button" data-pay-method="${pm}" class="btn-pay-method tap-target rounded-xl text-xs font-extrabold border ${
-                      f.paymentMethod === pm ? "bg-amber-500 text-stone-950 border-amber-300" : "bg-stone-950 text-stone-300 border-stone-700"
-                    }">
-                      ${paymentLabel(pm)}
-                    </button>
-                  `).join("")}
+                  ${["cash", "gcash", "maribank"].map((pm) => {
+                    const pmInfo = state.paymentMethods[pm] || { label: paymentLabel(pm), available: false };
+                    const isSelected = f.paymentMethod === pm;
+                    return `
+                      <button type="button" data-pay-method="${pm}" ${!pmInfo.available ? "disabled" : ""} class="btn-pay-method tap-target py-2 px-2 rounded-xl text-xs font-extrabold border flex flex-col items-center justify-center gap-0.5 ${
+                        !pmInfo.available
+                          ? "bg-stone-950/60 text-stone-500 border-stone-800 cursor-not-allowed opacity-65"
+                          : isSelected
+                            ? "bg-amber-500 text-stone-950 border-amber-300"
+                            : "bg-stone-950 text-stone-200 border-stone-700"
+                      }">
+                        <span>${pmInfo.label}</span>
+                        <span class="text-[10px] font-bold ${
+                          !pmInfo.available
+                            ? "text-rose-400"
+                            : isSelected
+                              ? "text-stone-900"
+                              : "text-emerald-400"
+                        }">
+                          ${pmInfo.available ? "Available" : "Unavailable"}
+                        </span>
+                      </button>
+                    `;
+                  }).join("")}
                 </div>
               </div>
 
               ${isElectronic ? `
                 <div class="space-y-3 bg-stone-950/70 border border-amber-500/30 p-3.5 rounded-xl">
-                  <p class="text-xs text-amber-200">${state.paymentInstructions[f.paymentMethod] || ""}</p>
+                  <p class="text-xs text-amber-200">${activePmObj.instructions || ""}</p>
+                  ${activePmObj.qr_url ? `
+                    <div class="rounded-xl bg-white p-3 text-center space-y-1.5">
+                      <img src="${activePmObj.qr_url}" alt="${activePmObj.label} QR Code" class="max-h-64 mx-auto rounded-lg object-contain" />
+                      ${activePmObj.account_name ? `<div class="text-xs font-extrabold text-stone-900">${activePmObj.account_name}</div>` : ""}
+                      ${activePmObj.account_hint ? `<div class="text-[11px] font-semibold text-stone-600">${activePmObj.account_hint}</div>` : ""}
+                      <a href="${activePmObj.qr_url}" target="_blank" rel="noopener noreferrer" download class="inline-block text-[11px] font-bold text-amber-700 underline pt-0.5">
+                        Open / Save QR Code
+                      </a>
+                    </div>
+                  ` : ""}
                   <div>
-                    <label class="block text-xs font-bold text-stone-300 mb-1">${paymentLabel(f.paymentMethod)} Reference Number *</label>
+                    <label class="block text-xs font-bold text-stone-300 mb-1">${activePmObj.label} Reference Number *</label>
                     <input id="input-pay-ref" type="text" value="${f.paymentReference}" placeholder="Enter reference number"
                       class="tap-target w-full rounded-xl bg-stone-900 border border-stone-700 px-3.5 text-sm text-white" />
                   </div>
@@ -2002,8 +2009,11 @@
 
         document.querySelectorAll(".btn-pay-method").forEach((btn) => {
           btn.onclick = () => {
-            state.checkoutForm.paymentMethod = btn.getAttribute("data-pay-method") || "cash";
-            render();
+            const pm = btn.getAttribute("data-pay-method") || "cash";
+            if (state.paymentMethods[pm] && state.paymentMethods[pm].available) {
+              state.checkoutForm.paymentMethod = pm;
+              render();
+            }
           };
         });
 
@@ -2133,6 +2143,14 @@
 
         const hStat = document.getElementById("select-history-status");
         if (hStat) hStat.onchange = (e) => { state.historyStatusFilter = e.target.value; render(); };
+
+        document.querySelectorAll(".btn-toggle-pm").forEach((btn) => {
+          btn.onclick = () => {
+            const pm = btn.getAttribute("data-pm-method");
+            const nextAvail = btn.getAttribute("data-next-avail") === "true";
+            if (pm) staffTogglePaymentMethod(pm, nextAvail);
+          };
+        });
 
         document.querySelectorAll(".btn-toggle-stock").forEach((btn) => {
           btn.onclick = () => {
