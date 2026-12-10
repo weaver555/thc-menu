@@ -30,6 +30,7 @@
       };
 
       const DEFAULT_SB_URL = "https://urkfayyrpmgcqfmsgshu.supabase.co";
+      const DEFAULT_SB_KEY = "sb_publishable_Z1SYBoavkxWZuq01LM-8eA_2-v-Wuwp";
       const DEFAULT_MESSENGER_URL = "https://m.me/";
 
       const WING_FLAVORS = [
@@ -371,7 +372,7 @@
         trackingLoading: false,
         trackingMessage: "",
         sbUrl: localStorage.getItem(STORAGE_KEYS.SB_URL) || DEFAULT_SB_URL,
-        sbAnonKey: localStorage.getItem(STORAGE_KEYS.SB_KEY) || "sb_publishable_Z1SYBoavkxWZuq01LM-8eA_2-v-Wuwp",
+        sbAnonKey: localStorage.getItem(STORAGE_KEYS.SB_KEY) || DEFAULT_SB_KEY,
         messengerUrl: localStorage.getItem(STORAGE_KEYS.MESSENGER_URL) || DEFAULT_MESSENGER_URL,
         settingsOpen: false,
         settingsError: "",
@@ -792,4 +793,1353 @@
           state.customerTab = "orders";
           setToast("Order submitted! Saved to your Orders / History.");
         } catch (err) {
-          state.checkoutError = err && err.message ?
+          state.checkoutError = err && err.message ? err.message : "Failed to submit order.";
+        } finally {
+          state.submittingOrder = false;
+          render();
+        }
+      }
+
+      async function fetchCustomerTracking(tokenOrNumber) {
+        const query = String(tokenOrNumber || "").trim();
+        if (!query) return;
+        state.trackingLoading = true;
+        state.trackingMessage = "";
+        render();
+        try {
+          if (supabaseClient && state.liveMode) {
+            const { data, error } = await supabaseClient.rpc("customer_order_tracking", {
+              p_tracking_token: query
+            });
+            if (error) throw error;
+            if (data) {
+              state.trackedOrderDetail = data;
+            } else {
+              state.trackingMessage = "No order matched that tracking token.";
+            }
+          } else {
+            const found = state.staffOrders.find(
+              (o) => String(o.tracking_token) === query || String(o.order_number).toLowerCase() === query.toLowerCase()
+            );
+            if (found) {
+              state.trackedOrderDetail = found;
+            } else {
+              state.trackingMessage = "Order not found in current session history.";
+            }
+          }
+        } catch (err) {
+          state.trackingMessage = err && err.message ? err.message : "Could not look up order.";
+        } finally {
+          state.trackingLoading = false;
+          render();
+        }
+      }
+
+      async function staffLogin(e) {
+        e.preventDefault();
+        state.staffAuthError = "";
+        if (!supabaseClient || !state.liveMode) {
+          state.staffAuthError = "Connect your Supabase URL and Anon Key first to sign in as staff.";
+          render();
+          return;
+        }
+        state.staffLoading = true;
+        render();
+        try {
+          const { data, error } = await supabaseClient.auth.signInWithPassword({
+            email: state.staffEmail.trim(),
+            password: state.staffPassword
+          });
+          if (error) throw error;
+          state.staffSession = data.session;
+          state.staffPassword = "";
+          await verifyStaffRole();
+        } catch (err) {
+          state.staffAuthError = err && err.message ? err.message : "Login failed.";
+        } finally {
+          state.staffLoading = false;
+          render();
+        }
+      }
+
+      async function staffLogout() {
+        if (supabaseClient) {
+          try { await supabaseClient.auth.signOut(); } catch (_e) {}
+        }
+        state.staffSession = null;
+        state.staffRole = null;
+        render();
+      }
+
+      async function staffDecide(order, accept) {
+        const draftVal = state.feeDrafts[order.order_number];
+        const parsedFee = draftVal !== undefined && draftVal !== "" ? Number(draftVal) : null;
+
+        if (supabaseClient && state.liveMode) {
+          try {
+            const { error } = await supabaseClient.rpc("staff_decide_order", {
+              p_order_number: String(order.order_number),
+              p_accept: accept,
+              p_delivery_fee: order.order_type === "delivery" ? parsedFee : 0,
+              p_items_available: accept
+            });
+            if (error) throw error;
+            await loadStaffOrders();
+            setToast(accept ? "Order confirmed & delivery fee locked." : "Order cancelled.");
+          } catch (err) {
+            setToast("Action failed: " + err.message);
+          }
+          return;
+        }
+
+        const fee = order.order_type === "delivery"
+          ? (parsedFee !== null && !Number.isNaN(parsedFee) ? parsedFee : Number(order.delivery_fee_estimate || 0))
+          : 0;
+        const sub = Number(order.food_subtotal || 0);
+        state.staffOrders = state.staffOrders.map((o) => {
+          if (o.order_number !== order.order_number) return o;
+          if (!accept) {
+            return { ...o, status: "cancelled" };
+          }
+          return {
+            ...o,
+            status: "confirmed",
+            delivery_fee: fee,
+            delivery_fee_confirmed: true,
+            final_total: sub + fee
+          };
+        });
+        setToast(accept ? "Order confirmed (delivery fee confirmed: " + formatPeso(fee) + ")." : "Order moved to History (cancelled).");
+      }
+
+      async function staffVerifyPayment(order, approved) {
+        const note = (state.rejectNoteDrafts[order.order_number] || "").trim();
+        if (supabaseClient && state.liveMode) {
+          try {
+            const { error } = await supabaseClient.rpc("staff_verify_payment", {
+              p_order_number: String(order.order_number),
+              p_verified: approved,
+              p_note: note || null
+            });
+            if (error) throw error;
+            await loadStaffOrders();
+            setToast(approved ? "Electronic payment marked paid." : "Electronic payment marked rejected.");
+          } catch (err) {
+            setToast("Verification failed: " + err.message);
+          }
+          return;
+        }
+
+        state.staffOrders = state.staffOrders.map((o) => {
+          if (o.order_number !== order.order_number) return o;
+          const nextStatus = approved ? "paid" : "rejected";
+          return {
+            ...o,
+            payment_status: nextStatus,
+            payment_verification_note: note || (approved ? "Verified by cashier" : "Rejected by cashier"),
+            payment_history: [
+              ...(o.payment_history || []),
+              {
+                payment_method: o.payment_method,
+                payment_status: nextStatus,
+                reference_number: o.payment_reference,
+                details: note || (approved ? "Verified by cashier" : "Rejected by cashier"),
+                created_at: new Date().toISOString()
+              }
+            ]
+          };
+        });
+        setToast(approved ? "Payment marked paid." : "Payment marked rejected.");
+      }
+
+      async function staffAdvanceStatus(order, nextStatus) {
+        if (order.order_type === "delivery" && !order.delivery_fee_confirmed && nextStatus !== "cancelled") {
+          setToast("Confirm the delivery fee first before advancing delivery status.");
+          return;
+        }
+        if (nextStatus === "completed" && order.payment_method !== "cash" && order.payment_status !== "paid") {
+          setToast("Verify GCash/MariBank payment before completing the order.");
+          return;
+        }
+
+        if (supabaseClient && state.liveMode) {
+          try {
+            const workflowMap = {
+              confirmed: "Confirmed",
+              preparing: "Preparing",
+              ready: "Ready",
+              completed: "Delivered",
+              cancelled: "Cancelled"
+            };
+            const wfStatus = workflowMap[nextStatus];
+            if (wfStatus) {
+              const { error } = await supabaseClient.rpc("staff_set_order_status", {
+                p_order_number: String(order.order_number),
+                p_status: wfStatus,
+                p_cash_collected: nextStatus === "completed" && order.payment_method === "cash"
+              });
+              if (error) throw error;
+            } else if (order.id) {
+              const { error } = await supabaseClient.rpc("staff_update_order_status", {
+                p_order_id: String(order.id),
+                p_status: nextStatus
+              });
+              if (error) throw error;
+            }
+            await loadStaffOrders();
+            setToast("Order updated to " + nextStatus + ".");
+          } catch (err) {
+            setToast("Status update failed: " + err.message);
+          }
+          return;
+        }
+
+        state.staffOrders = state.staffOrders.map((o) => {
+          if (o.order_number !== order.order_number) return o;
+          return {
+            ...o,
+            status: nextStatus,
+            payment_status: nextStatus === "completed" && o.payment_method === "cash" ? "paid" : o.payment_status
+          };
+        });
+        setToast("Order status: " + nextStatus + (isHistoryStatus(nextStatus) ? " (moved to Order History)" : ""));
+      }
+
+      async function staffToggleStock(sku, nextAvail) {
+        if (supabaseClient && state.liveMode) {
+          try {
+            const { error } = await supabaseClient.rpc("staff_update_product_availability", {
+              p_sku: sku,
+              p_available: nextAvail
+            });
+            if (error) throw error;
+          } catch (err) {
+            setToast("Could not update stock: " + err.message);
+            return;
+          }
+        }
+        state.menu = state.menu.map((m) => (m.sku === sku ? { ...m, available: nextAvail } : m));
+        setToast("Updated stock for " + sku);
+      }
+
+      function render() {
+        const root = document.getElementById("app");
+        if (!root) return;
+
+        const filteredMenu = state.menu.filter((item) => {
+          const matchesCat = state.selectedCategory === "All" || item.category === state.selectedCategory;
+          const q = state.searchQuery.trim().toLowerCase();
+          const matchesSearch = !q || item.name.toLowerCase().includes(q) || item.category.toLowerCase().includes(q) || item.sku.toLowerCase().includes(q);
+          return matchesCat && matchesSearch;
+        });
+
+        const cartCount = state.cart.reduce((s, i) => s + i.quantity, 0);
+        const subtotal = getCartSubtotal();
+        const estFee = getEstimatedDeliveryFee();
+
+        const activeStaffOrders = state.staffOrders.filter((o) => !isHistoryStatus(o.status));
+        const historyStaffOrders = state.staffOrders.filter((o) => {
+          if (!isHistoryStatus(o.status)) return false;
+          const sFilter = state.historyStatusFilter;
+          if (sFilter !== "all") {
+            const norm = String(o.status).toLowerCase();
+            if (sFilter === "completed" && !["completed", "delivered"].includes(norm)) return false;
+            if (sFilter === "cancelled" && !["cancelled", "canceled"].includes(norm)) return false;
+          }
+          if (state.historyPaymentFilter !== "all" && o.payment_method !== state.historyPaymentFilter) {
+            return false;
+          }
+          const hq = state.historySearch.trim().toLowerCase();
+          if (hq) {
+            const hay = [o.order_number, o.customer_name, o.phone, o.payment_reference].filter(Boolean).join(" ").toLowerCase();
+            if (!hay.includes(hq)) return false;
+          }
+          return true;
+        });
+
+        root.innerHTML = `
+          <header class="sticky top-0 z-30 bg-[#12100e]/95 backdrop-blur border-b border-amber-500/20">
+            <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+              <div>
+                <div class="text-[11px] uppercase tracking-wider text-amber-400 font-semibold">Maasin's OG • THC Burger Project PH</div>
+                <h1 class="text-lg font-extrabold tracking-tight text-white">THE HANGOVER CHEFS</h1>
+              </div>
+              <div class="flex items-center gap-2">
+                <button id="btn-toggle-view" class="tap-target px-3 py-2 rounded-lg text-xs font-bold border ${
+                  state.viewMode === "staff"
+                    ? "bg-amber-500 text-stone-950 border-amber-400"
+                    : "bg-stone-900 text-amber-300 border-amber-500/40"
+                }">
+                  ${state.viewMode === "staff" ? "Customer View" : "Cashier / Staff"}
+                </button>
+                <button id="btn-open-settings" class="tap-target px-3 py-2 rounded-lg text-xs font-semibold bg-stone-900 text-stone-200 border border-stone-700">
+                  ${state.liveMode ? "Live DB" : "Setup"}
+                </button>
+              </div>
+            </div>
+
+            ${state.viewMode === "customer" ? `
+              <div class="max-w-3xl mx-auto px-4 pb-2 flex gap-2">
+                <button id="tab-cust-menu" class="tap-target flex-1 rounded-lg text-sm font-bold ${
+                  state.customerTab === "menu" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
+                }">
+                  Menu (${state.menu.length})
+                </button>
+                <button id="tab-cust-orders" class="tap-target flex-1 rounded-lg text-sm font-bold ${
+                  state.customerTab === "orders" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
+                }">
+                  Orders / History (${state.customerOrders.length})
+                </button>
+              </div>
+            ` : ""}
+          </header>
+
+          <div class="max-w-3xl mx-auto px-4 pt-3">
+            <div class="rounded-xl px-3.5 py-2.5 text-xs border ${
+              state.liveMode
+                ? "bg-emerald-950/40 border-emerald-700/50 text-emerald-200"
+                : "bg-amber-950/30 border-amber-500/30 text-amber-200"
+            } flex flex-wrap items-center justify-between gap-2">
+              <span>${state.connectionNotice}</span>
+              ${state.viewMode === "customer" && state.messengerUrl ? `
+                <a href="${state.messengerUrl}" target="_blank" rel="noopener noreferrer" class="underline font-bold text-amber-300">
+                  Message Cashier Instead
+                </a>
+              ` : ""}
+            </div>
+          </div>
+
+          ${state.toastMessage ? `
+            <div class="max-w-3xl mx-auto px-4 pt-2">
+              <div class="rounded-xl bg-amber-500 text-stone-950 font-semibold text-sm px-4 py-2.5 shadow">
+                ${state.toastMessage}
+              </div>
+            </div>
+          ` : ""}
+
+          <main class="max-w-3xl mx-auto px-4 pt-4">
+            ${state.viewMode === "customer" ? renderCustomerView(filteredMenu) : renderStaffView(activeStaffOrders, historyStaffOrders)}
+          </main>
+
+          ${state.viewMode === "customer" && state.customerTab === "menu" && cartCount > 0 && !state.checkoutOpen ? `
+            <div class="fixed bottom-0 inset-x-0 z-30 bg-[#181512]/95 border-t border-amber-500/40 backdrop-blur">
+              <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+                <div>
+                  <div class="text-xs text-stone-400">${cartCount} item(s) • Food Subtotal</div>
+                  <div class="text-lg font-extrabold text-amber-400">${formatPeso(subtotal)}</div>
+                </div>
+                <button id="btn-open-checkout" class="tap-target px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-sm shadow">
+                  Checkout
+                </button>
+              </div>
+            </div>
+          ` : ""}
+
+          ${renderFlavorModal()}
+          ${renderCheckoutModal(subtotal, estFee)}
+          ${renderSettingsModal()}
+        `;
+
+        bindEvents();
+      }
+
+      function renderCustomerView(filteredMenu) {
+        if (state.customerTab === "orders") {
+          const activeTracked = state.trackedOrderDetail;
+          return `
+            <div class="space-y-4">
+              <section class="rounded-2xl bg-stone-900/90 border border-stone-800 p-4 space-y-3">
+                <h2 class="text-base font-extrabold text-white">Track Order / Order History</h2>
+                <p class="text-xs text-stone-400">Enter your tracking token or order number to check live status, confirmed delivery fee, and payment status.</p>
+                <div class="flex gap-2">
+                  <input id="input-lookup-token" type="text" value="${state.lookupTokenInput}" placeholder="Tracking token or e.g. THC-1001"
+                    class="tap-target flex-1 rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white focus:outline-none focus:border-amber-400" />
+                  <button id="btn-lookup-order" class="tap-target px-4 rounded-xl bg-amber-500 text-stone-950 font-bold text-sm">
+                    Track
+                  </button>
+                </div>
+                ${state.trackingLoading ? `<p class="text-xs text-amber-300">Checking order status...</p>` : ""}
+                ${state.trackingMessage ? `<p class="text-xs text-rose-300">${state.trackingMessage}</p>` : ""}
+              </section>
+
+              ${state.lastOrderReceipt ? `
+                <section class="rounded-2xl bg-emerald-950/30 border border-emerald-600/50 p-4 space-y-2">
+                  <div class="text-xs uppercase font-bold text-emerald-300">Latest Order Receipt</div>
+                  <div class="flex items-center justify-between">
+                    <span class="text-lg font-extrabold text-white">Order #${state.lastOrderReceipt.order_number}</span>
+                    <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-stone-900 text-amber-300 border border-amber-500/30">
+                      ${paymentLabel(state.lastOrderReceipt.payment_method)}
+                    </span>
+                  </div>
+                  <p class="text-xs text-stone-300">${state.lastOrderReceipt.summary}</p>
+                  <div class="text-xs text-stone-300 pt-1">
+                    Food Subtotal: <strong class="text-white">${formatPeso(state.lastOrderReceipt.food_subtotal)}</strong>
+                  </div>
+                  <div class="text-xs text-stone-300">
+                    Delivery Fee: ${
+                      state.lastOrderReceipt.delivery_fee_confirmed
+                        ? `<strong class="text-white">${formatPeso(state.lastOrderReceipt.delivery_fee)}</strong> (Confirmed)`
+                        : `<span class="text-amber-300">Estimated ${formatPeso(state.lastOrderReceipt.delivery_fee_estimate)} — awaits cashier confirmation</span>`
+                    }
+                  </div>
+                  <div class="text-sm font-bold text-amber-300">
+                    Final Total: ${
+                      state.lastOrderReceipt.delivery_fee_confirmed && state.lastOrderReceipt.final_total !== null
+                        ? formatPeso(state.lastOrderReceipt.final_total)
+                        : "Pending cashier delivery fee confirmation"
+                    }
+                  </div>
+                </section>
+              ` : ""}
+
+              ${activeTracked ? `
+                <section class="rounded-2xl bg-stone-900/90 border border-amber-500/30 p-4 space-y-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <div>
+                      <div class="text-xs text-stone-400">Live Order Status</div>
+                      <h3 class="text-lg font-extrabold text-white">#${activeTracked.order_number}</h3>
+                    </div>
+                    <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(activeTracked.status)}">
+                      ${activeTracked.status}
+                    </span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2 text-xs bg-stone-950/80 p-3 rounded-xl border border-stone-800">
+                    <div><span class="text-stone-400">Type:</span> <strong class="uppercase text-white">${activeTracked.order_type || "—"}</strong></div>
+                    <div><span class="text-stone-400">Payment:</span> <strong class="text-white">${paymentLabel(activeTracked.payment_method)} (${activeTracked.payment_status || "pending"})</strong></div>
+                    <div>
+                      <span class="text-stone-400">Delivery Fee:</span>
+                      <strong class="text-white">${activeTracked.delivery_fee_confirmed ? formatPeso(activeTracked.delivery_fee) : "Est. " + formatPeso(activeTracked.delivery_fee_estimate) + " (Unconfirmed)"}</strong>
+                    </div>
+                    <div>
+                      <span class="text-stone-400">Final Total:</span>
+                      <strong class="text-amber-300">${activeTracked.delivery_fee_confirmed && activeTracked.final_total !== null ? formatPeso(activeTracked.final_total) : "Awaiting confirmation"}</strong>
+                    </div>
+                  </div>
+                  ${Array.isArray(activeTracked.items) && activeTracked.items.length > 0 ? `
+                    <div class="space-y-1 text-xs">
+                      <div class="font-bold text-stone-300">Items</div>
+                      ${activeTracked.items.map((it) => `
+                        <div class="flex justify-between text-stone-300 bg-stone-950/50 px-3 py-1.5 rounded-lg">
+                          <span>${it.quantity}x ${it.product_name}${it.flavor ? " (" + it.flavor + ")" : ""}</span>
+                          ${it.subtotal !== undefined ? `<span>${formatPeso(it.subtotal)}</span>` : ""}
+                        </div>
+                      `).join("")}
+                    </div>
+                  ` : ""}
+                  ${Array.isArray(activeTracked.events) && activeTracked.events.length > 0 ? `
+                    <div class="space-y-1.5 text-xs">
+                      <div class="font-bold text-stone-300">Updates</div>
+                      ${activeTracked.events.map((ev) => `
+                        <div class="border-l-2 border-amber-500 pl-2.5 py-0.5 text-stone-300">
+                          <span class="font-bold text-white">${ev.status}:</span> ${ev.message}
+                        </div>
+                      `).join("")}
+                    </div>
+                  ` : ""}
+                </section>
+              ` : ""}
+
+              <section class="rounded-2xl bg-stone-900/90 border border-stone-800 p-4 space-y-3">
+                <h3 class="text-base font-extrabold text-white">Your Saved Order History</h3>
+                ${state.customerOrders.length === 0 ? `
+                  <p class="text-sm text-stone-400">No orders placed on this device yet.</p>
+                ` : `
+                  <div class="space-y-2.5">
+                    ${state.customerOrders.map((ord) => `
+                      <div class="rounded-xl bg-stone-950 border border-stone-800 p-3 flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                          <div class="font-bold text-sm text-white">#${ord.order_number} • <span class="text-amber-300">${paymentLabel(ord.payment_method)}</span></div>
+                          <div class="text-xs text-stone-400 truncate">${ord.summary || "THC Burger Project PH order"}</div>
+                          <div class="text-[11px] text-stone-500">${new Date(ord.created_at).toLocaleString()}</div>
+                        </div>
+                        <button data-select-token="${ord.tracking_token || ord.order_number}" class="btn-select-history tap-target px-3 rounded-lg bg-stone-800 hover:bg-stone-700 text-amber-300 text-xs font-bold shrink-0">
+                          View
+                        </button>
+                      </div>
+                    `).join("")}
+                  </div>
+                `}
+              </section>
+            </div>
+          `;
+        }
+
+        return `
+          <div class="space-y-4">
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input id="input-menu-search" type="search" value="${state.searchQuery}" placeholder="Search burgers, wings, silog, ricemeal, wombo..."
+                class="tap-target flex-1 rounded-xl bg-stone-900 border border-stone-700 px-3.5 text-sm text-white placeholder-stone-500 focus:outline-none focus:border-amber-400" />
+              <a href="${state.messengerUrl || DEFAULT_MESSENGER_URL}" target="_blank" rel="noopener noreferrer"
+                class="tap-target px-4 rounded-xl bg-stone-800 hover:bg-stone-700 border border-amber-500/40 text-amber-300 font-bold text-sm flex items-center justify-center shrink-0">
+                Message Cashier Instead
+              </a>
+            </div>
+
+            <div class="flex gap-2 overflow-x-auto pb-1">
+              ${CATEGORIES.map((cat) => `
+                <button data-cat="${cat}" class="btn-category tap-target px-3.5 rounded-full text-xs font-bold whitespace-nowrap border ${
+                  state.selectedCategory === cat
+                    ? "bg-amber-500 text-stone-950 border-amber-400"
+                    : "bg-stone-900 text-stone-300 border-stone-800"
+                }">
+                  ${cat}
+                </button>
+              `).join("")}
+            </div>
+
+            ${filteredMenu.length === 0 ? `
+              <div class="rounded-2xl bg-stone-900 border border-stone-800 p-8 text-center text-stone-400 text-sm">
+                No menu items match your filter.
+              </div>
+            ` : `
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                ${filteredMenu.map((item) => {
+                  const inCartQty = state.cart
+                    .filter((c) => c.sku === item.sku)
+                    .reduce((s, c) => s + c.quantity, 0);
+                  return `
+                    <div class="rounded-2xl bg-stone-900/95 border ${item.available ? "border-stone-800" : "border-stone-800/50 opacity-60"} p-4 flex flex-col justify-between gap-3">
+                      <div>
+                        <div class="flex items-start justify-between gap-2">
+                          <span class="text-[11px] font-bold uppercase tracking-wide text-amber-400">${item.category}</span>
+                          ${item.available
+                            ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-800/60 font-semibold">Available</span>`
+                            : `<span class="text-[11px] px-2 py-0.5 rounded-full bg-rose-950 text-rose-300 border border-rose-800/60 font-semibold">Sold Out</span>`
+                          }
+                        </div>
+                        <h3 class="text-base font-extrabold text-white mt-1">${item.name}</h3>
+                        <p class="text-xs text-stone-400 mt-0.5">${item.desc || ""}</p>
+                        ${item.requires_flavor ? `
+                          <p class="text-[11px] text-amber-300/90 mt-1.5 font-medium">
+                            Pick ${item.flavor_count > 1 ? "up to " + item.flavor_count + " flavors" : "1 flavor"}
+                          </p>
+                        ` : ""}
+                      </div>
+
+                      <div class="flex items-center justify-between pt-2 border-t border-stone-800/80">
+                        <span class="text-base font-extrabold text-amber-400">${formatPeso(item.price)}</span>
+                        ${item.available ? (
+                          item.requires_flavor ? `
+                            <button data-sku="${item.sku}" class="btn-pick-flavor tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-xs">
+                              Choose Flavor ${inCartQty > 0 ? "(" + inCartQty + ")" : ""}
+                            </button>
+                          ` : `
+                            <button data-sku="${item.sku}" class="btn-add-simple tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-xs">
+                              Add to Cart ${inCartQty > 0 ? "(" + inCartQty + ")" : ""}
+                            </button>
+                          `
+                        ) : `
+                          <button disabled class="tap-target px-3 rounded-xl bg-stone-800 text-stone-500 text-xs font-bold cursor-not-allowed">
+                            Unavailable
+                          </button>
+                        `}
+                      </div>
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            `}
+          </div>
+        `;
+      }
+
+      function renderStaffView(activeOrders, historyOrders) {
+        if (!state.liveMode) {
+          return `
+            <div class="rounded-2xl bg-stone-900 border border-amber-500/30 p-5 space-y-3">
+              <h2 class="text-lg font-extrabold text-white">Staff / Cashier Dashboard</h2>
+              <p class="text-sm text-stone-300">
+                Connect your Supabase URL and public Anon Key in <strong>Setup</strong> to sign in with your verified staff account (<code>manager</code> or <code>cashier</code>).
+              </p>
+              <button id="btn-open-settings-inline" class="tap-target px-4 rounded-xl bg-amber-500 text-stone-950 font-extrabold text-sm">
+                Open Supabase Setup
+              </button>
+            </div>
+          `;
+        }
+
+        if (!state.staffSession) {
+          return `
+            <form id="form-staff-login" class="rounded-2xl bg-stone-900 border border-stone-800 p-5 space-y-4 max-w-md mx-auto">
+              <div>
+                <h2 class="text-lg font-extrabold text-white">Staff Sign In</h2>
+                <p class="text-xs text-stone-400 mt-1">Role access is verified directly in Supabase via <code>staff_current_role()</code>.</p>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-stone-300 mb-1">Staff Email</label>
+                <input id="input-staff-email" type="email" required value="${state.staffEmail}" placeholder="cashier@thc.local"
+                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-stone-300 mb-1">Password</label>
+                <input id="input-staff-password" type="password" required value="${state.staffPassword}" placeholder="••••••••"
+                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
+              </div>
+              ${state.staffAuthError ? `<p class="text-xs text-rose-400 font-semibold">${state.staffAuthError}</p>` : ""}
+              <button type="submit" ${state.staffLoading ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-sm">
+                ${state.staffLoading ? "Signing in..." : "Sign In"}
+              </button>
+            </form>
+          `;
+        }
+
+        if (state.staffRole !== "manager" && state.staffRole !== "cashier") {
+          return `
+            <div class="rounded-2xl bg-rose-950/40 border border-rose-700/60 p-5 space-y-3 max-w-md mx-auto">
+              <h2 class="text-lg font-extrabold text-rose-200">Access Denied</h2>
+              <p class="text-xs text-rose-200/80">Your account is signed in, but does not have an assigned <code>manager</code> or <code>cashier</code> role in <code>staff_roles</code>.</p>
+              <button id="btn-staff-logout" class="tap-target px-4 rounded-xl bg-stone-800 text-white font-bold text-xs">
+                Sign Out
+              </button>
+            </div>
+          `;
+        }
+
+        return `
+          <div class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 bg-stone-900 border border-stone-800 rounded-2xl p-3.5">
+              <div class="text-xs">
+                <span class="text-stone-400">Signed in as</span>
+                <strong class="text-white">${state.staffSession.user.email || "Staff"}</strong>
+                <span class="ml-2 px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold uppercase">${state.staffRole}</span>
+              </div>
+              <div class="flex gap-2">
+                <button id="btn-staff-refresh" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-stone-200">Refresh</button>
+                <button id="btn-staff-logout" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-rose-300">Sign Out</button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2">
+              <button id="stab-active" class="tap-target rounded-xl text-xs font-extrabold ${
+                state.staffTab === "active" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
+              }">
+                Active (${activeOrders.length})
+              </button>
+              <button id="stab-history" class="tap-target rounded-xl text-xs font-extrabold ${
+                state.staffTab === "history" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
+              }">
+                Order History (${historyOrders.length})
+              </button>
+              <button id="stab-stock" class="tap-target rounded-xl text-xs font-extrabold ${
+                state.staffTab === "stock" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
+              }">
+                Menu Stock (${state.menu.length})
+              </button>
+            </div>
+
+            ${state.staffLoading ? `<div class="text-xs text-amber-300">Loading orders...</div>` : ""}
+
+            ${state.staffTab === "active" ? renderActiveOrdersList(activeOrders) : ""}
+            ${state.staffTab === "history" ? renderHistoryOrdersList(historyOrders) : ""}
+            ${state.staffTab === "stock" ? renderMenuStockList() : ""}
+          </div>
+        `;
+      }
+
+      function renderActiveOrdersList(orders) {
+        if (orders.length === 0) {
+          return `
+            <div class="rounded-2xl bg-stone-900 border border-stone-800 p-8 text-center text-sm text-stone-400">
+              No active orders right now. Completed and cancelled orders are kept in <strong>Order History</strong>.
+            </div>
+          `;
+        }
+        return `
+          <div class="space-y-3">
+            ${orders.map((ord) => {
+              const isPending = String(ord.status || "").toLowerCase() === "pending" || ord.status === "Received";
+              const isDelivery = ord.order_type === "delivery";
+              const feeVal = state.feeDrafts[ord.order_number] !== undefined
+                ? state.feeDrafts[ord.order_number]
+                : (ord.delivery_fee !== null && ord.delivery_fee !== undefined ? ord.delivery_fee : (ord.delivery_fee_estimate ?? ""));
+              const isElectronic = ord.payment_method === "gcash" || ord.payment_method === "maribank";
+
+              return `
+                <div class="rounded-2xl bg-stone-900/95 border border-stone-800 p-4 space-y-3">
+                  <div class="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div class="text-base font-extrabold text-white">#${ord.order_number} • ${ord.customer_name}</div>
+                      <div class="text-xs text-stone-400">${ord.phone} • <span class="uppercase font-bold text-amber-300">${ord.order_type}</span>${ord.delivery_location ? " (" + ord.delivery_location + ")" : ""}</div>
+                      ${ord.delivery_address ? `<div class="text-xs text-stone-300 mt-0.5">${ord.delivery_address}</div>` : ""}
+                    </div>
+                    <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${ord.status}</span>
+                  </div>
+
+                  <div class="bg-stone-950/80 rounded-xl p-3 border border-stone-800/80 space-y-1 text-xs">
+                    ${(ord.items || []).map((it) => `
+                      <div class="flex justify-between text-stone-200">
+                        <span>${it.quantity}x ${it.product_name}${it.flavor ? " (" + it.flavor + ")" : ""}</span>
+                        <span>${formatPeso(it.subtotal || (it.unit_price || 0) * (it.quantity || 1))}</span>
+                      </div>
+                    `).join("")}
+                    <div class="pt-1.5 mt-1.5 border-t border-stone-800 flex justify-between font-bold text-stone-300">
+                      <span>Food Subtotal</span>
+                      <span>${formatPeso(ord.food_subtotal ?? ord.total_amount)}</span>
+                    </div>
+                    <div class="flex justify-between text-xs">
+                      <span class="text-stone-400">Delivery Fee (${ord.delivery_fee_confirmed ? "Confirmed" : "Unconfirmed"}):</span>
+                      <span class="font-bold ${ord.delivery_fee_confirmed ? "text-emerald-300" : "text-amber-300"}">
+                        ${ord.delivery_fee_confirmed ? formatPeso(ord.delivery_fee) : "Est. " + formatPeso(ord.delivery_fee_estimate)}
+                      </span>
+                    </div>
+                    <div class="flex justify-between text-sm font-extrabold text-amber-400">
+                      <span>Final Total</span>
+                      <span>${ord.delivery_fee_confirmed && ord.final_total !== null && ord.final_total !== undefined ? formatPeso(ord.final_total) : "Pending fee confirmation"}</span>
+                    </div>
+                  </div>
+
+                  <div class="rounded-xl bg-stone-950/60 border border-stone-800 p-3 text-xs space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        Method: <strong class="text-amber-300">${paymentLabel(ord.payment_method)}</strong> • Status: <strong class="text-white">${ord.payment_status || "pending"}</strong>
+                        ${ord.payment_reference ? `<span class="ml-2 text-stone-300">Ref: <code>${ord.payment_reference}</code></span>` : ""}
+                      </div>
+                      ${ord.payment_proof_path ? `<span class="text-emerald-300 font-semibold">Proof: ${ord.payment_proof_path}</span>` : ""}
+                    </div>
+                    ${isElectronic && ord.payment_status === "pending" ? `
+                      <div class="flex flex-col sm:flex-row gap-2 pt-1">
+                        <input data-ref-note="${ord.order_number}" type="text" value="${state.rejectNoteDrafts[ord.order_number] || ""}" placeholder="Optional verification note..."
+                          class="input-verify-note tap-target flex-1 rounded-lg bg-stone-900 border border-stone-700 px-3 text-xs text-white" />
+                        <button data-verify-order="${ord.order_number}" data-approve="true" class="btn-verify-pay tap-target px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs">
+                          Approve Payment
+                        </button>
+                        <button data-verify-order="${ord.order_number}" data-approve="false" class="btn-verify-pay tap-target px-3.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-bold text-xs">
+                          Reject
+                        </button>
+                      </div>
+                    ` : ""}
+                  </div>
+
+                  ${isDelivery ? `
+                    <div class="flex flex-wrap items-center gap-2 text-xs">
+                      <label class="text-stone-300 font-semibold">Confirm / Override Delivery Fee (₱):</label>
+                      <input data-fee-order="${ord.order_number}" type="number" min="0" step="1" value="${feeVal}"
+                        class="input-fee-draft tap-target w-28 rounded-lg bg-stone-950 border border-stone-700 px-3 text-sm text-white" />
+                    </div>
+                  ` : ""}
+
+                  <div class="flex flex-wrap gap-2 pt-1">
+                    ${isPending ? `
+                      <button data-decide-order="${ord.order_number}" data-accept="true" class="btn-decide tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-xs">
+                        Confirm Order ${isDelivery ? "& Fee" : ""}
+                      </button>
+                      <button data-decide-order="${ord.order_number}" data-accept="false" class="btn-decide tap-target px-4 rounded-xl bg-rose-900 hover:bg-rose-800 text-rose-100 font-bold text-xs">
+                        Reject Order
+                      </button>
+                    ` : `
+                      <button data-status-order="${ord.order_number}" data-next-status="preparing" class="btn-advance tap-target px-3.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-white font-bold text-xs">
+                        Preparing
+                      </button>
+                      <button data-status-order="${ord.order_number}" data-next-status="ready" class="btn-advance tap-target px-3.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-white font-bold text-xs">
+                        Ready
+                      </button>
+                      <button data-status-order="${ord.order_number}" data-next-status="completed" class="btn-advance tap-target px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs">
+                        Mark Completed
+                      </button>
+                      <button data-status-order="${ord.order_number}" data-next-status="cancelled" class="btn-advance tap-target px-3.5 rounded-xl bg-rose-950 hover:bg-rose-900 text-rose-300 border border-rose-800/60 font-bold text-xs">
+                        Cancel
+                      </button>
+                    `}
+                  </div>
+                </div>
+              `;
+            })}
+          </div>
+        `;
+      }
+
+      function renderHistoryOrdersList(orders) {
+        return `
+          <div class="space-y-3">
+            <div class="rounded-2xl bg-stone-900 border border-stone-800 p-3.5 space-y-2.5">
+              <input id="input-history-search" type="search" value="${state.historySearch}" placeholder="Search history by order #, name, phone, or ref..."
+                class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
+              <div class="grid grid-cols-2 gap-2">
+                <select id="select-history-payment" class="tap-target rounded-xl bg-stone-950 border border-stone-700 px-3 text-xs text-white font-semibold">
+                  <option value="all" ${state.historyPaymentFilter === "all" ? "selected" : ""}>All Payment Methods</option>
+                  <option value="cash" ${state.historyPaymentFilter === "cash" ? "selected" : ""}>Cash</option>
+                  <option value="gcash" ${state.historyPaymentFilter === "gcash" ? "selected" : ""}>GCash</option>
+                  <option value="maribank" ${state.historyPaymentFilter === "maribank" ? "selected" : ""}>MariBank</option>
+                </select>
+                <select id="select-history-status" class="tap-target rounded-xl bg-stone-950 border border-stone-700 px-3 text-xs text-white font-semibold">
+                  <option value="all" ${state.historyStatusFilter === "all" ? "selected" : ""}>Completed & Cancelled</option>
+                  <option value="completed" ${state.historyStatusFilter === "completed" ? "selected" : ""}>Completed Only</option>
+                  <option value="cancelled" ${state.historyStatusFilter === "cancelled" ? "selected" : ""}>Cancelled Only</option>
+                </select>
+              </div>
+            </div>
+
+            ${orders.length === 0 ? `
+              <div class="rounded-2xl bg-stone-900 border border-stone-800 p-8 text-center text-sm text-stone-400">
+                No historical orders match your current filter.
+              </div>
+            ` : `
+              <div class="space-y-2.5">
+                ${orders.map((ord) => `
+                  <div class="rounded-2xl bg-stone-900/90 border border-stone-800 p-4 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                      <div>
+                        <span class="font-extrabold text-sm text-white">#${ord.order_number}</span>
+                        <span class="text-xs text-stone-300 ml-2">${ord.customer_name} (${ord.phone})</span>
+                      </div>
+                      <span class="px-2.5 py-0.5 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${ord.status}</span>
+                    </div>
+                    <div class="text-xs text-stone-400">
+                      ${(ord.items || []).map((i) => i.quantity + "x " + i.product_name + (i.flavor ? " [" + i.flavor + "]" : "")).join(", ")}
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-stone-800 text-xs">
+                      <div>
+                        Payment: <strong class="text-amber-300">${paymentLabel(ord.payment_method)}</strong> (${ord.payment_status || "—"})
+                        ${ord.payment_reference ? ` • Ref: <code>${ord.payment_reference}</code>` : ""}
+                      </div>
+                      <div class="font-extrabold text-white">
+                        Total: ${ord.final_total !== null && ord.final_total !== undefined ? formatPeso(ord.final_total) : formatPeso(ord.food_subtotal ?? ord.total_amount)}
+                      </div>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+            `}
+          </div>
+        `;
+      }
+
+      function renderMenuStockList() {
+        return `
+          <div class="rounded-2xl bg-stone-900 border border-stone-800 divide-y divide-stone-800">
+            ${state.menu.map((item) => `
+              <div class="p-3.5 flex items-center justify-between gap-3">
+                <div>
+                  <div class="text-sm font-bold text-white">${item.name}</div>
+                  <div class="text-xs text-stone-400">${item.category} • ${formatPeso(item.price)} • <code>${item.sku}</code></div>
+                </div>
+                <button data-stock-sku="${item.sku}" data-next-avail="${!item.available}" class="btn-toggle-stock tap-target px-3.5 rounded-xl text-xs font-extrabold ${
+                  item.available ? "bg-emerald-700 text-white" : "bg-stone-800 text-rose-300 border border-rose-800/60"
+                }">
+                  ${item.available ? "Available" : "Sold Out"}
+                </button>
+              </div>
+            `).join("")}
+          </div>
+        `;
+      }
+
+      function renderFlavorModal() {
+        const item = state.flavorModalItem;
+        if (!item) return "";
+        const maxCount = item.flavor_count || 1;
+        return `
+          <div class="fixed inset-0 z-40 bg-black/80 flex items-end sm:items-center justify-center p-3">
+            <div class="w-full max-w-md rounded-2xl bg-stone-900 border border-amber-500/40 p-5 space-y-4">
+              <div>
+                <div class="text-xs uppercase font-bold text-amber-400">Select ${maxCount > 1 ? "Up to " + maxCount + " Flavors" : "1 Flavor"}</div>
+                <h3 class="text-lg font-extrabold text-white">${item.name} — ${formatPeso(item.price)}</h3>
+                <p class="text-xs text-stone-400">Selected: ${state.pickedFlavors.length} / ${maxCount}</p>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                ${WING_FLAVORS.map((fl) => {
+                  const selected = state.pickedFlavors.includes(fl);
+                  return `
+                    <button data-flavor="${fl}" class="btn-flavor-choice tap-target px-3 rounded-xl text-xs font-bold border ${
+                      selected
+                        ? "bg-amber-500 text-stone-950 border-amber-300"
+                        : "bg-stone-950 text-stone-200 border-stone-700"
+                    }">
+                      ${fl}
+                    </button>
+                  `;
+                }).join("")}
+              </div>
+              <div class="flex gap-2 pt-2">
+                <button id="btn-cancel-flavor" class="tap-target flex-1 rounded-xl bg-stone-800 text-stone-200 font-bold text-sm">Cancel</button>
+                <button id="btn-confirm-flavor" ${state.pickedFlavors.length === 0 ? "disabled" : ""} class="tap-target flex-1 rounded-xl ${
+                  state.pickedFlavors.length === 0 ? "bg-stone-700 text-stone-400 cursor-not-allowed" : "bg-amber-500 hover:bg-amber-400 text-stone-950"
+                } font-extrabold text-sm">
+                  Add Item
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderCheckoutModal(subtotal, estFee) {
+        if (!state.checkoutOpen) return "";
+        const f = state.checkoutForm;
+        const isDelivery = f.orderType === "delivery";
+        const isElectronic = f.paymentMethod === "gcash" || f.paymentMethod === "maribank";
+
+        return `
+          <div class="fixed inset-0 z-40 bg-black/85 overflow-y-auto p-3 flex justify-center items-start">
+            <form id="form-customer-checkout" class="w-full max-w-lg rounded-2xl bg-stone-900 border border-amber-500/40 p-5 space-y-4 my-4">
+              <div class="flex items-center justify-between">
+                <h2 class="text-lg font-extrabold text-white">Your Cart & Checkout</h2>
+                <button type="button" id="btn-close-checkout" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-stone-300">Close</button>
+              </div>
+
+              <div class="space-y-2 max-h-48 overflow-y-auto pr-1">
+                ${state.cart.map((c) => `
+                  <div class="flex items-center justify-between gap-2 bg-stone-950 border border-stone-800 rounded-xl p-2.5 text-xs">
+                    <div class="min-w-0">
+                      <div class="font-bold text-white truncate">${c.name}</div>
+                      ${c.flavor ? `<div class="text-amber-300 text-[11px]">Flavor: ${c.flavor}</div>` : ""}
+                      <div class="text-stone-400">${formatPeso(c.price)} each</div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <button type="button" data-cart-key="${c.cartKey}" data-delta="-1" class="btn-cart-qty w-9 h-9 rounded-lg bg-stone-800 text-white font-bold">-</button>
+                      <span class="w-6 text-center font-extrabold text-white">${c.quantity}</span>
+                      <button type="button" data-cart-key="${c.cartKey}" data-delta="1" class="btn-cart-qty w-9 h-9 rounded-lg bg-stone-800 text-white font-bold">+</button>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" data-order-type="pickup" class="btn-order-type tap-target rounded-xl text-xs font-extrabold border ${
+                  !isDelivery ? "bg-amber-500 text-stone-950 border-amber-300" : "bg-stone-950 text-stone-300 border-stone-700"
+                }">
+                  Pickup
+                </button>
+                <button type="button" data-order-type="delivery" class="btn-order-type tap-target rounded-xl text-xs font-extrabold border ${
+                  isDelivery ? "bg-amber-500 text-stone-950 border-amber-300" : "bg-stone-950 text-stone-300 border-stone-700"
+                }">
+                  Delivery
+                </button>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-bold text-stone-300 mb-1">Full Name *</label>
+                  <input id="input-cust-name" type="text" required value="${f.customerName}" placeholder="Your name"
+                    class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-stone-300 mb-1">Contact Number *</label>
+                  <input id="input-cust-phone" type="tel" required value="${f.phone}" placeholder="09XX XXX XXXX"
+                    class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
+                </div>
+              </div>
+
+              ${isDelivery ? `
+                <div class="space-y-3 bg-stone-950/60 border border-stone-800 p-3.5 rounded-xl">
+                  <div>
+                    <label class="block text-xs font-bold text-stone-300 mb-1">Delivery Location *</label>
+                    <select id="select-delivery-loc" class="tap-target w-full rounded-xl bg-stone-900 border border-stone-700 px-3 text-sm text-white">
+                      ${DELIVERY_LOCATIONS.map((loc) => `
+                        <option value="${loc.name}" ${f.deliveryLocation === loc.name ? "selected" : ""}>
+                          ${loc.name} (Est. ${formatPeso(loc.fee)})
+                        </option>
+                      `).join("")}
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-stone-300 mb-1">Delivery Address *</label>
+                    <input id="input-delivery-addr" type="text" value="${f.deliveryAddress}" placeholder="House/Bldg, Street, Barangay"
+                      class="tap-target w-full rounded-xl bg-stone-900 border border-stone-700 px-3.5 text-sm text-white" />
+                  </div>
+                </div>
+              ` : ""}
+
+              <div class="space-y-2">
+                <label class="block text-xs font-bold text-stone-300">Payment Method *</label>
+                <div class="grid grid-cols-3 gap-2">
+                  ${["cash", "gcash", "maribank"].map((pm) => `
+                    <button type="button" data-pay-method="${pm}" class="btn-pay-method tap-target rounded-xl text-xs font-extrabold border ${
+                      f.paymentMethod === pm ? "bg-amber-500 text-stone-950 border-amber-300" : "bg-stone-950 text-stone-300 border-stone-700"
+                    }">
+                      ${paymentLabel(pm)}
+                    </button>
+                  `).join("")}
+                </div>
+              </div>
+
+              ${isElectronic ? `
+                <div class="space-y-3 bg-stone-950/70 border border-amber-500/30 p-3.5 rounded-xl">
+                  <p class="text-xs text-amber-200">${state.paymentInstructions[f.paymentMethod] || ""}</p>
+                  <div>
+                    <label class="block text-xs font-bold text-stone-300 mb-1">${paymentLabel(f.paymentMethod)} Reference Number *</label>
+                    <input id="input-pay-ref" type="text" value="${f.paymentReference}" placeholder="Enter reference number"
+                      class="tap-target w-full rounded-xl bg-stone-900 border border-stone-700 px-3.5 text-sm text-white" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-stone-300 mb-1">Payment Screenshot (Optional)</label>
+                    <input id="input-pay-proof" type="file" accept="image/jpeg,image/png,image/webp"
+                      class="block w-full text-xs text-stone-300 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-stone-800 file:text-amber-300 file:font-bold" />
+                  </div>
+                </div>
+              ` : ""}
+
+              <div>
+                <label class="block text-xs font-bold text-stone-300 mb-1">Order Notes (Optional)</label>
+                <input id="input-order-notes" type="text" value="${f.notes}" placeholder="Any special instructions..."
+                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
+              </div>
+
+              <div class="rounded-xl bg-stone-950 border border-stone-800 p-3.5 space-y-1 text-xs">
+                <div class="flex justify-between text-stone-300">
+                  <span>Food Subtotal</span>
+                  <span class="font-bold text-white">${formatPeso(subtotal)}</span>
+                </div>
+                ${isDelivery ? `
+                  <div class="flex justify-between text-amber-300">
+                    <span>Estimated Delivery Fee (Unconfirmed)</span>
+                    <span>${formatPeso(estFee)}</span>
+                  </div>
+                  <div class="flex justify-between text-sm font-extrabold text-amber-400 pt-1 border-t border-stone-800">
+                    <span>Final Total</span>
+                    <span>Confirmed by cashier</span>
+                  </div>
+                ` : `
+                  <div class="flex justify-between text-stone-400">
+                    <span>Pickup Fee</span>
+                    <span>₱0</span>
+                  </div>
+                  <div class="flex justify-between text-sm font-extrabold text-amber-400 pt-1 border-t border-stone-800">
+                    <span>Total</span>
+                    <span>${formatPeso(subtotal)}</span>
+                  </div>
+                `}
+              </div>
+
+              ${state.checkoutError ? `<p class="text-xs text-rose-400 font-semibold">${state.checkoutError}</p>` : ""}
+
+              <button type="submit" ${state.submittingOrder ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-sm">
+                ${state.submittingOrder ? "Submitting Order..." : "Place Order"}
+              </button>
+            </form>
+          </div>
+        `;
+      }
+
+      function renderSettingsModal() {
+        if (!state.settingsOpen) return "";
+        return `
+          <div class="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-3">
+            <div class="w-full max-w-md rounded-2xl bg-stone-900 border border-stone-700 p-5 space-y-4">
+              <div class="flex items-center justify-between">
+                <h2 class="text-base font-extrabold text-white">Supabase & Cashier Link Setup</h2>
+                <button id="btn-close-settings" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-stone-300">Close</button>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-stone-300 mb-1">Supabase Project URL</label>
+                <input id="input-sb-url" type="url" value="${state.sbUrl}"
+                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-xs text-white" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-stone-300 mb-1">Supabase Public Anon / Publishable Key</label>
+                <input id="input-sb-key" type="password" value="${state.sbAnonKey}" placeholder="Paste anon/publishable key only"
+                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-xs text-white" />
+                <p class="text-[11px] text-stone-400 mt-1">Never paste a secret or service_role key.</p>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-stone-300 mb-1">"Message Cashier Instead" Link</label>
+                <input id="input-messenger-url" type="url" value="${state.messengerUrl}" placeholder="https://m.me/yourpage"
+                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-xs text-white" />
+              </div>
+              ${state.settingsError ? `<p class="text-xs text-rose-400 font-semibold">${state.settingsError}</p>` : ""}
+              <div class="flex gap-2">
+                <button id="btn-clear-settings" type="button" class="tap-target px-3.5 rounded-xl bg-stone-800 text-stone-300 text-xs font-bold">
+                  Reset / Preview Mode
+                </button>
+                <button id="btn-save-settings" type="button" class="tap-target flex-1 rounded-xl bg-amber-500 text-stone-950 text-xs font-extrabold">
+                  Save & Connect
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function bindEvents() {
+        const btnView = document.getElementById("btn-toggle-view");
+        if (btnView) {
+          btnView.onclick = async () => {
+            state.viewMode = state.viewMode === "customer" ? "staff" : "customer";
+            if (state.viewMode === "staff" && state.liveMode && state.staffSession) {
+              await verifyStaffRole();
+            }
+            render();
+          };
+        }
+
+        const btnSettings = document.getElementById("btn-open-settings");
+        if (btnSettings) btnSettings.onclick = () => { state.settingsError = ""; state.settingsOpen = true; render(); };
+
+        const btnSettingsInline = document.getElementById("btn-open-settings-inline");
+        if (btnSettingsInline) btnSettingsInline.onclick = () => { state.settingsError = ""; state.settingsOpen = true; render(); };
+
+        const btnCloseSettings = document.getElementById("btn-close-settings");
+        if (btnCloseSettings) btnCloseSettings.onclick = () => { state.settingsOpen = false; render(); };
+
+        const btnSaveSettings = document.getElementById("btn-save-settings");
+        if (btnSaveSettings) {
+          btnSaveSettings.onclick = async () => {
+            const u = (document.getElementById("input-sb-url")?.value || "").trim();
+            const k = (document.getElementById("input-sb-key")?.value || "").trim();
+            const m = (document.getElementById("input-messenger-url")?.value || "").trim();
+            if (looksLikeServiceRoleKey(k)) {
+              state.settingsError = "Service-role/secret keys are blocked here. Paste only the public anon key.";
+              render();
+              return;
+            }
+            state.sbUrl = u || DEFAULT_SB_URL;
+            state.sbAnonKey = k || DEFAULT_SB_KEY;
+            state.messengerUrl = m || DEFAULT_MESSENGER_URL;
+            localStorage.setItem(STORAGE_KEYS.SB_URL, state.sbUrl);
+            localStorage.setItem(STORAGE_KEYS.SB_KEY, state.sbAnonKey);
+            localStorage.setItem(STORAGE_KEYS.MESSENGER_URL, state.messengerUrl);
+            state.settingsOpen = false;
+            await initSupabase(false);
+          };
+        }
+
+        const btnClearSettings = document.getElementById("btn-clear-settings");
+        if (btnClearSettings) {
+          btnClearSettings.onclick = () => {
+            localStorage.removeItem(STORAGE_KEYS.SB_KEY);
+            state.sbAnonKey = "";
+            state.liveMode = false;
+            supabaseClient = null;
+            state.staffSession = null;
+            state.staffRole = null;
+            state.connectionNotice = "Preview mode active with THC Burger Project PH menu.";
+            state.settingsOpen = false;
+            render();
+          };
+        }
+
+        const tabMenu = document.getElementById("tab-cust-menu");
+        if (tabMenu) tabMenu.onclick = () => { state.customerTab = "menu"; render(); };
+
+        const tabOrders = document.getElementById("tab-cust-orders");
+        if (tabOrders) tabOrders.onclick = () => { state.customerTab = "orders"; render(); };
+
+        const searchInput = document.getElementById("input-menu-search");
+        if (searchInput) {
+          searchInput.oninput = (e) => {
+            state.searchQuery = e.target.value;
+            render();
+            const el = document.getElementById("input-menu-search");
+            if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+          };
+        }
+
+        document.querySelectorAll(".btn-category").forEach((btn) => {
+          btn.onclick = () => {
+            state.selectedCategory = btn.getAttribute("data-cat") || "All";
+            render();
+          };
+        });
+
+        document.querySelectorAll(".btn-add-simple").forEach((btn) => {
+          btn.onclick = () => {
+            const sku = btn.getAttribute("data-sku");
+            const item = state.menu.find((m) => m.sku === sku);
+            if (item) addToCart(item, []);
+          };
+        });
+
+        document.querySelectorAll(".btn-pick-flavor").forEach((btn) => {
+          btn.onclick = () => {
+            const sku = btn.getAttribute("data-sku");
+            const item = state.menu.find((m) => m.sku === sku);
+            if (item) openFlavorModal(item);
+          };
+        });
+
+        const btnCancelFlavor = document.getElementById("btn-cancel-flavor");
+        if (btnCancelFlavor) btnCancelFlavor.onclick = () => { state.flavorModalItem = null; state.pickedFlavors = []; render(); };
+
+        document.querySelectorAll(".btn-flavor-choice").forEach((btn) => {
+          btn.onclick = () => {
+            const fl = btn.getAttribute("data-flavor");
+            const maxC = state.flavorModalItem ? (state.flavorModalItem.flavor_count || 1) : 1;
+            if (!fl) return;
+            if (state.pickedFlavors.includes(fl)) {
+              state.pickedFlavors = state.pickedFlavors.filter((x) => x !== fl);
+            } else if (state.pickedFlavors.length < maxC) {
+              state.pickedFlavors = [...state.pickedFlavors, fl];
+            } else if (maxC === 1) {
+              state.pickedFlavors = [fl];
+            }
+            render();
+          };
+        });
+
+        const btnConfirmFlavor = document.getElementById("btn-confirm-flavor");
+        if (btnConfirmFlavor) {
+          btnConfirmFlavor.onclick = () => {
+            if (state.flavorModalItem && state.pickedFlavors.length > 0) {
+              addToCart(state.flavorModalItem, state.pickedFlavors);
+            }
+          };
+        }
+
+        const btnOpenCheckout = document.getElementById("btn-open-checkout");
+        if (btnOpenCheckout) btnOpenCheckout.onclick = () => { state.checkoutError = ""; state.checkoutOpen = true; render(); };
+
+        const btnCloseCheckout = document.getElementById("btn-close-checkout");
+        if (btnCloseCheckout) btnCloseCheckout.onclick = () => { state.checkoutOpen = false; render(); };
+
+        document.querySelectorAll(".btn-cart-qty").forEach((btn) => {
+          btn.onclick = () => {
+            updateCartQty(btn.getAttribute("data-cart-key"), Number(btn.getAttribute("data-delta")));
+          };
+        });
+
+        document.querySelectorAll(".btn-order-type").forEach((btn) => {
+          btn.onclick = () => {
+            state.checkoutForm.orderType = btn.getAttribute("data-order-type") || "pickup";
+            render();
+          };
+        });
+
+        document.querySelectorAll(".btn-pay-method").forEach((btn) => {
+          btn.onclick = () => {
+            state.checkoutForm.paymentMethod = btn.getAttribute("data-pay-method") || "cash";
+            render();
+          };
+        });
+
+        const syncCheckoutFields = () => {
+          const n = document.getElementById("input-cust-name");
+          const p = document.getElementById("input-cust-phone");
+          const loc = document.getElementById("select-delivery-loc");
+          const addr = document.getElementById("input-delivery-addr");
+          const ref = document.getElementById("input-pay-ref");
+          const proof = document.getElementById("input-pay-proof");
+          const notes = document.getElementById("input-order-notes");
+          if (n) state.checkoutForm.customerName = n.value;
+          if (p) state.checkoutForm.phone = p.value;
+          if (loc) state.checkoutForm.deliveryLocation = loc.value;
+          if (addr) state.checkoutForm.deliveryAddress = addr.value;
+          if (ref) state.checkoutForm.paymentReference = ref.value;
+          if (proof && proof.files && proof.files[0]) state.checkoutForm.proofFile = proof.files[0];
+          if (notes) state.checkoutForm.notes = notes.value;
+        };
+
+        const checkoutFormEl = document.getElementById("form-customer-checkout");
+        if (checkoutFormEl) {
+          checkoutFormEl.oninput = syncCheckoutFields;
+          checkoutFormEl.onchange = () => {
+            syncCheckoutFields();
+            if (document.activeElement && document.activeElement.id === "select-delivery-loc") {
+              render();
+            }
+          };
+          checkoutFormEl.onsubmit = (e) => {
+            syncCheckoutFields();
+            handleCustomerCheckoutSubmit(e);
+          };
+        }
+
+        const lookupInput = document.getElementById("input-lookup-token");
+        if (lookupInput) lookupInput.oninput = (e) => { state.lookupTokenInput = e.target.value; };
+
+        const btnLookup = document.getElementById("btn-lookup-order");
+        if (btnLookup) btnLookup.onclick = () => fetchCustomerTracking(state.lookupTokenInput);
+
+        document.querySelectorAll(".btn-select-history").forEach((btn) => {
+          btn.onclick = () => {
+            const tok = btn.getAttribute("data-select-token") || "";
+            state.lookupTokenInput = tok;
+            fetchCustomerTracking(tok);
+          };
+        });
+
+        const loginForm = document.getElementById("form-staff-login");
+        if (loginForm) {
+          loginForm.oninput = () => {
+            state.staffEmail = document.getElementById("input-staff-email")?.value || "";
+            state.staffPassword = document.getElementById("input-staff-password")?.value || "";
+          };
+          loginForm.onsubmit = staffLogin;
+        }
+
+        const btnLogout = document.getElementById("btn-staff-logout");
+        if (btnLogout) btnLogout.onclick = staffLogout;
+
+        const btnRefresh = document.getElementById("btn-staff-refresh");
+        if (btnRefresh) btnRefresh.onclick = loadStaffOrders;
+
+        const stabActive = document.getElementById("stab-active");
+        if (stabActive) stabActive.onclick = () => { state.staffTab = "active"; render(); };
+
+        const stabHistory = document.getElementById("stab-history");
+        if (stabHistory) stabHistory.onclick = () => { state.staffTab = "history"; render(); };
+
+        const stabStock = document.getElementById("stab-stock");
+        if (stabStock) stabStock.onclick = () => { state.staffTab = "stock"; render(); };
+
+        document.querySelectorAll(".input-fee-draft").forEach((inp) => {
+          inp.oninput = () => {
+            const ordNum = inp.getAttribute("data-fee-order");
+            if (ordNum) state.feeDrafts[ordNum] = inp.value;
+          };
+        });
+
+        document.querySelectorAll(".input-verify-note").forEach((inp) => {
+          inp.oninput = () => {
+            const ordNum = inp.getAttribute("data-ref-note");
+            if (ordNum) state.rejectNoteDrafts[ordNum] = inp.value;
+          };
+        });
+
+        document.querySelectorAll(".btn-decide").forEach((btn) => {
+          btn.onclick = () => {
+            const ordNum = btn.getAttribute("data-decide-order");
+            const accept = btn.getAttribute("data-accept") === "true";
+            const ord = state.staffOrders.find((o) => String(o.order_number) === String(ordNum));
+            if (ord) staffDecide(ord, accept);
+          };
+        });
+
+        document.querySelectorAll(".btn-verify-pay").forEach((btn) => {
+          btn.onclick = () => {
+            const ordNum = btn.getAttribute("data-verify-order");
+            const approve = btn.getAttribute("data-approve") === "true";
+            const ord = state.staffOrders.find((o) => String(o.order_number) === String(ordNum));
+            if (ord) staffVerifyPayment(ord, approve);
+          };
+        });
+
+        document.querySelectorAll(".btn-advance").forEach((btn) => {
+          btn.onclick = () => {
+            const ordNum = btn.getAttribute("data-status-order");
+            const nextStatus = btn.getAttribute("data-next-status");
+            const ord = state.staffOrders.find((o) => String(o.order_number) === String(ordNum));
+            if (ord && nextStatus) staffAdvanceStatus(ord, nextStatus);
+          };
+        });
+
+        const hSearch = document.getElementById("input-history-search");
+        if (hSearch) {
+          hSearch.oninput = (e) => {
+            state.historySearch = e.target.value;
+            render();
+            const el = document.getElementById("input-history-search");
+            if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+          };
+        }
+
+        const hPay = document.getElementById("select-history-payment");
+        if (hPay) hPay.onchange = (e) => { state.historyPaymentFilter = e.target.value; render(); };
+
+        const hStat = document.getElementById("select-history-status");
+        if (hStat) hStat.onchange = (e) => { state.historyStatusFilter = e.target.value; render(); };
+
+        document.querySelectorAll(".btn-toggle-stock").forEach((btn) => {
+          btn.onclick = () => {
+            const sku = btn.getAttribute("data-stock-sku");
+            const nextAvail = btn.getAttribute("data-next-avail") === "true";
+            if (sku) staffToggleStock(sku, nextAvail);
+          };
+        });
+      }
+
+      render();
+      initSupabase(true);
+    })();
+  </script>
+</body>
+</html>
