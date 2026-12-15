@@ -6,6 +6,8 @@
   <title>THE HANGOVER CHEFS — THC Burger Project PH</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <style>
     body {
       background-color: #12100e;
@@ -14,6 +16,25 @@
     }
     .tap-target {
       min-height: 48px;
+    }
+    .cartoon-rider-pin {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      filter: drop-shadow(0 4px 6px rgba(0,0,0,0.65));
+      transition: transform 0.3s ease;
+    }
+    .cartoon-rider-badge {
+      background: #f59e0b;
+      color: #12100e;
+      font-weight: 900;
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      border: 2px solid #fff;
+      white-space: nowrap;
+      margin-top: -4px;
     }
   </style>
 </head>
@@ -32,6 +53,9 @@
       const DEFAULT_SB_URL = "https://urkfayyrpmgcqfmsgshu.supabase.co";
       const DEFAULT_SB_KEY = "sb_publishable_Z1SYBoavkxWZuq01LM-8eA_2-v-Wuwp";
       const DEFAULT_MESSENGER_URL = "https://www.facebook.com/share/1A1z3P7pya/";
+
+      // Maasin City, Southern Leyte store coordinates
+      const STORE_COORDS = [10.1325, 124.8448];
 
       const WING_FLAVORS = [
         "Original",
@@ -201,14 +225,17 @@
           delivery_location: "Maasin",
           delivery_address: "14 Rizal Street, Maasin City",
           notes: "",
-          status: "pending",
+          status: "ready",
+          rider_status: "unassigned",
+          rider_lat: 10.1325,
+          rider_lng: 124.8448,
           food_subtotal: 610,
           delivery_fee_estimate: 30,
-          delivery_fee: null,
-          delivery_fee_confirmed: false,
-          final_total: null,
+          delivery_fee: 30,
+          delivery_fee_confirmed: true,
+          final_total: 640,
           payment_method: "maribank",
-          payment_status: "pending",
+          payment_status: "paid",
           payment_reference: "MB-884120",
           payment_proof_path: null,
           payment_verification_note: null,
@@ -216,9 +243,6 @@
           items: [
             { product_name: "Beef Burger", flavor: null, quantity: 1, unit_price: 120, subtotal: 120 },
             { product_name: "Barkada (4 Flavors • 14 Pcs)", flavor: "Cheesy, Volcano, Buttered Garlic, Snow Cheese", quantity: 1, unit_price: 490, subtotal: 490 }
-          ],
-          payment_history: [
-            { payment_method: "maribank", payment_status: "pending", reference_number: "MB-884120", details: "MariBank payment awaiting cashier verification", created_at: new Date(Date.now() - 18 * 60000).toISOString() }
           ]
         }
       ];
@@ -322,6 +346,25 @@
         }, 1500);
       }
 
+      function playCustomerNotificationChime() {
+        try {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          if (!Ctx) return;
+          const ctx = new Ctx();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+          osc.frequency.setValueAtTime(880, ctx.currentTime + 0.14);
+          gain.gain.setValueAtTime(0.15, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.46);
+        } catch (_e) {}
+      }
+
       function statusBadgeClass(status) {
         const s = String(status || "").toLowerCase();
         if (s === "completed" || s === "delivered") return "bg-emerald-950/80 text-emerald-300 border-emerald-700/60";
@@ -350,13 +393,16 @@
         return false;
       }
 
+      const initialPageParam = new URLSearchParams(window.location.search).get("page");
+
       const state = {
         storeOpen: true,
         closedMessage: "we are close for now",
         scheduleNote: "We are open at 4pm up 2am and close Saturday.",
-        viewMode: "customer",
+        viewMode: initialPageParam === "rider" ? "rider" : (initialPageParam === "cashier" ? "staff" : "customer"),
         customerTab: "menu",
         staffTab: "active",
+        riderTab: "active",
         selectedCategory: "All",
         searchQuery: "",
         menu: MENU_ITEMS.map((i) => ({ ...i })),
@@ -384,6 +430,7 @@
         trackedOrderDetail: null,
         trackingLoading: false,
         trackingMessage: "",
+        customerRiderAlert: "",
         sbUrl: localStorage.getItem(STORAGE_KEYS.SB_URL) || DEFAULT_SB_URL,
         sbAnonKey: localStorage.getItem(STORAGE_KEYS.SB_KEY) || DEFAULT_SB_KEY,
         messengerUrl: localStorage.getItem(STORAGE_KEYS.MESSENGER_URL) || DEFAULT_MESSENGER_URL,
@@ -398,6 +445,9 @@
         staffPassword: "",
         staffLoading: false,
         staffOrders: DEMO_ORDERS.map((o) => ({ ...o })),
+        activeRiderOrderNumber: null,
+        riderGpsStatus: "GPS standby",
+        riderLastCoords: null,
         historySearch: "",
         historyPaymentFilter: "all",
         historyStatusFilter: "all",
@@ -407,6 +457,12 @@
       };
 
       let supabaseClient = null;
+      let trackingChannel = null;
+      let customerMapInstance = null;
+      let customerRiderMarker = null;
+      let riderWatchId = null;
+      let riderWakeLock = null;
+      let riderLastPushAt = 0;
 
       function setToast(msg) {
         state.toastMessage = msg;
@@ -578,10 +634,13 @@
             state.staffRole = "unauthorized";
             return "unauthorized";
           }
-          const role = data === "manager" || data === "cashier" ? data : "unauthorized";
+          const role = ["manager", "cashier", "rider"].includes(data) ? data : "unauthorized";
           state.staffRole = role;
-          if (role === "manager" || role === "cashier") {
-            state.viewMode = "staff";
+          if (role === "rider") {
+            state.viewMode = "rider";
+            await loadStaffOrders();
+          } else if (role === "manager" || role === "cashier") {
+            if (state.viewMode !== "rider") state.viewMode = "staff";
             await loadStaffOrders();
           }
           return role;
@@ -592,7 +651,7 @@
       }
 
       async function loadStaffOrders() {
-        if (!supabaseClient || !["manager", "cashier"].includes(state.staffRole)) return;
+        if (!supabaseClient || !["manager", "cashier", "rider"].includes(state.staffRole)) return;
         state.staffLoading = true;
         render();
         try {
@@ -614,10 +673,258 @@
             }
           }
         } catch (err) {
-          setToast("Could not load staff orders: " + (err.message || "unknown error"));
+          setToast("Could not load orders: " + (err.message || "unknown error"));
         } finally {
           state.staffLoading = false;
           render();
+        }
+      }
+
+      // --- RIDER GPS & LIVE TRACKING LOGIC ---
+      async function requestScreenWakeLock() {
+        try {
+          if ("wakeLock" in navigator && !riderWakeLock) {
+            riderWakeLock = await navigator.wakeLock.request("screen");
+          }
+        } catch (_e) {}
+      }
+
+      function stopRiderGpsTracking() {
+        if (riderWatchId !== null && "geolocation" in navigator) {
+          navigator.geolocation.clearWatch(riderWatchId);
+          riderWatchId = null;
+        }
+        if (riderWakeLock) {
+          try { riderWakeLock.release(); } catch (_e) {}
+          riderWakeLock = null;
+        }
+        state.activeRiderOrderNumber = null;
+        state.riderGpsStatus = "GPS stopped";
+      }
+
+      function startRiderGpsTracking(orderNumber) {
+        state.activeRiderOrderNumber = String(orderNumber);
+        requestScreenWakeLock();
+
+        if (!("geolocation" in navigator)) {
+          state.riderGpsStatus = "Geolocation not supported on this browser";
+          render();
+          return;
+        }
+
+        if (riderWatchId !== null) {
+          navigator.geolocation.clearWatch(riderWatchId);
+        }
+
+        state.riderGpsStatus = "Acquiring live GPS...";
+        render();
+
+        riderWatchId = navigator.geolocation.watchPosition(
+          async (pos) => {
+            const lat = pos.coords.latitude;
+            const lng = pos.coords.longitude;
+            state.riderLastCoords = [lat, lng];
+            state.riderGpsStatus = `Live GPS active (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+
+            const now = Date.now();
+            if (now - riderLastPushAt < 3500) return;
+            riderLastPushAt = now;
+
+            state.staffOrders = state.staffOrders.map((o) =>
+              String(o.order_number) === String(orderNumber)
+                ? { ...o, rider_lat: lat, rider_lng: lng, rider_updated_at: new Date().toISOString() }
+                : o
+            );
+
+            if (supabaseClient && state.liveMode) {
+              try {
+                await supabaseClient.rpc("rider_update_delivery", {
+                  p_order_number: String(orderNumber),
+                  p_rider_status: null,
+                  p_lat: lat,
+                  p_lng: lng
+                });
+              } catch (_err) {}
+            }
+            if (state.viewMode === "rider") render();
+          },
+          (err) => {
+            state.riderGpsStatus = "GPS warning: " + err.message + " (Allow Location in browser settings)";
+            if (state.viewMode === "rider") render();
+          },
+          { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
+        );
+      }
+
+      async function riderAction(order, nextRiderStatus) {
+        const ordNum = String(order.order_number);
+
+        if (nextRiderStatus === "received") {
+          if (supabaseClient && state.liveMode) {
+            try {
+              const { error } = await supabaseClient.rpc("rider_update_delivery", {
+                p_order_number: ordNum,
+                p_rider_status: "received"
+              });
+              if (error) throw error;
+              await loadStaffOrders();
+            } catch (err) {
+              setToast("Could not accept delivery: " + err.message);
+              return;
+            }
+          } else {
+            state.staffOrders = state.staffOrders.map((o) =>
+              String(o.order_number) === ordNum ? { ...o, rider_status: "received" } : o
+            );
+          }
+          setToast("Delivery #" + ordNum + " accepted! Customer notified.");
+        } else if (nextRiderStatus === "on_the_way") {
+          startRiderGpsTracking(ordNum);
+          const initCoords = state.riderLastCoords || STORE_COORDS;
+
+          if (supabaseClient && state.liveMode) {
+            try {
+              const { error } = await supabaseClient.rpc("rider_update_delivery", {
+                p_order_number: ordNum,
+                p_rider_status: "on_the_way",
+                p_lat: initCoords[0],
+                p_lng: initCoords[1]
+              });
+              if (error) throw error;
+              await loadStaffOrders();
+            } catch (err) {
+              setToast("Could not start delivery: " + err.message);
+              return;
+            }
+          } else {
+            state.staffOrders = state.staffOrders.map((o) =>
+              String(o.order_number) === ordNum
+                ? {
+                    ...o,
+                    status: "out_for_delivery",
+                    rider_status: "on_the_way",
+                    rider_lat: initCoords[0],
+                    rider_lng: initCoords[1],
+                    rider_updated_at: new Date().toISOString()
+                  }
+                : o
+            );
+          }
+          setToast("On the way! Live map tracking started for Order #" + ordNum + ".");
+        } else if (nextRiderStatus === "done") {
+          stopRiderGpsTracking();
+          if (supabaseClient && state.liveMode) {
+            try {
+              const { error } = await supabaseClient.rpc("rider_update_delivery", {
+                p_order_number: ordNum,
+                p_rider_status: "done"
+              });
+              if (error) throw error;
+              await loadStaffOrders();
+            } catch (err) {
+              setToast("Could not complete delivery: " + err.message);
+              return;
+            }
+          } else {
+            state.staffOrders = state.staffOrders.map((o) =>
+              String(o.order_number) === ordNum
+                ? {
+                    ...o,
+                    status: "completed",
+                    rider_status: "done",
+                    payment_status: o.payment_method === "cash" ? "paid" : o.payment_status
+                  }
+                : o
+            );
+          }
+          setToast("Order #" + ordNum + " marked Done and moved to History!");
+        }
+      }
+
+      function subscribeCustomerOrderRealtime(orderNumber) {
+        if (!supabaseClient || !state.liveMode || !orderNumber) return;
+        if (trackingChannel) {
+          try { supabaseClient.removeChannel(trackingChannel); } catch (_e) {}
+          trackingChannel = null;
+        }
+        trackingChannel = supabaseClient
+          .channel("order-track-" + orderNumber)
+          .on(
+            "postgres_changes",
+            {
+              event: "UPDATE",
+              schema: "public",
+              table: "orders",
+              filter: "order_number=eq." + orderNumber
+            },
+            (payload) => {
+              const updated = payload.new || {};
+              const prev = state.trackedOrderDetail || {};
+              const prevRiderStatus = prev.rider_status || "";
+              const nextRiderStatus = updated.rider_status || "";
+
+              state.trackedOrderDetail = { ...prev, ...updated };
+
+              if (nextRiderStatus && nextRiderStatus !== prevRiderStatus) {
+                playCustomerNotificationChime();
+                if (nextRiderStatus === "received") {
+                  state.customerRiderAlert = "🛵 Your rider has received your order and is preparing to depart!";
+                } else if (nextRiderStatus === "on_the_way") {
+                  state.customerRiderAlert = "🛵 Rider is ON THE WAY! Watch the live map below as your rider approaches.";
+                } else if (nextRiderStatus === "done") {
+                  state.customerRiderAlert = "✅ Your order has been delivered! Enjoy your meal from The Hangover Chefs.";
+                }
+              }
+              render();
+            }
+          )
+          .subscribe();
+      }
+
+      function mountOrUpdateCustomerMap() {
+        const mapEl = document.getElementById("customer-rider-map");
+        const ord = state.trackedOrderDetail;
+        if (!mapEl || !ord || ord.order_type !== "delivery" || typeof L === "undefined") {
+          if (customerMapInstance) {
+            try { customerMapInstance.remove(); } catch (_e) {}
+            customerMapInstance = null;
+            customerRiderMarker = null;
+          }
+          return;
+        }
+
+        const lat = Number(ord.rider_lat) || STORE_COORDS[0];
+        const lng = Number(ord.rider_lng) || STORE_COORDS[1];
+        const coords = [lat, lng];
+
+        const cartoonIcon = L.divIcon({
+          className: "cartoon-rider-pin",
+          html: `<div style="font-size:32px;line-height:1;">🛵</div><div class="cartoon-rider-badge">THC RIDER</div>`,
+          iconSize: [64, 48],
+          iconAnchor: [32, 36]
+        });
+
+        const storeIcon = L.divIcon({
+          className: "cartoon-rider-pin",
+          html: `<div style="font-size:26px;line-height:1;">🍔</div><div class="cartoon-rider-badge" style="background:#10b981;color:#fff;">THC STORE</div>`,
+          iconSize: [68, 44],
+          iconAnchor: [34, 32]
+        });
+
+        if (!customerMapInstance || !mapEl._leaflet_id) {
+          customerMapInstance = L.map(mapEl).setView(coords, 15);
+          L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            maxZoom: 19,
+            attribution: "&copy; OpenStreetMap"
+          }).addTo(customerMapInstance);
+
+          L.marker(STORE_COORDS, { icon: storeIcon }).addTo(customerMapInstance);
+          customerRiderMarker = L.marker(coords, { icon: cartoonIcon }).addTo(customerMapInstance);
+        } else {
+          if (customerRiderMarker) {
+            customerRiderMarker.setLatLng(coords);
+          }
+          customerMapInstance.panTo(coords, { animate: true });
         }
       }
 
@@ -836,6 +1143,9 @@
               delivery_address: form.orderType === "delivery" ? form.deliveryAddress.trim() : null,
               notes: form.notes.trim(),
               status: "pending",
+              rider_status: "unassigned",
+              rider_lat: STORE_COORDS[0],
+              rider_lng: STORE_COORDS[1],
               food_subtotal: subtotal,
               delivery_fee_estimate: form.orderType === "delivery" ? estFee : 0,
               delivery_fee: form.orderType === "pickup" ? 0 : null,
@@ -905,6 +1215,9 @@
             if (error) throw error;
             if (data) {
               state.trackedOrderDetail = data;
+              if (data.order_number) {
+                subscribeCustomerOrderRealtime(data.order_number);
+              }
             } else {
               state.trackingMessage = "No order matched that tracking token.";
             }
@@ -930,7 +1243,7 @@
         e.preventDefault();
         state.staffAuthError = "";
         if (!supabaseClient || !state.liveMode) {
-          state.staffAuthError = "Connect your Supabase URL and Anon Key first to sign in as staff.";
+          state.staffAuthError = "Connect your Supabase URL and Anon Key first to sign in.";
           render();
           return;
         }
@@ -954,6 +1267,7 @@
       }
 
       async function staffLogout() {
+        stopRiderGpsTracking();
         if (supabaseClient) {
           try { await supabaseClient.auth.signOut(); } catch (_e) {}
         }
@@ -1069,7 +1383,11 @@
               if (error) throw error;
             }
             await loadStaffOrders();
-            setToast("Order updated to " + nextStatus + ".");
+            setToast(
+              nextStatus === "ready" && order.order_type === "delivery"
+                ? "Marked Ready — automatically sent to Rider Portal!"
+                : "Order updated to " + nextStatus + "."
+            );
           } catch (err) {
             setToast("Status update failed: " + err.message);
           }
@@ -1084,7 +1402,11 @@
             payment_status: nextStatus === "completed" && o.payment_method === "cash" ? "paid" : o.payment_status
           };
         });
-        setToast("Order status: " + nextStatus + (isHistoryStatus(nextStatus) ? " (moved to Order History)" : ""));
+        setToast(
+          nextStatus === "ready" && order.order_type === "delivery"
+            ? "Marked Ready — automatically sent to Rider Portal!"
+            : "Order status: " + nextStatus + (isHistoryStatus(nextStatus) ? " (moved to Order History)" : "")
+        );
       }
 
       async function staffToggleStock(sku, nextAvail) {
@@ -1120,6 +1442,14 @@
         const estFee = getEstimatedDeliveryFee();
 
         const activeStaffOrders = state.staffOrders.filter((o) => !isHistoryStatus(o.status));
+        const riderActiveDeliveries = state.staffOrders.filter(
+          (o) =>
+            o.order_type === "delivery" &&
+            !isHistoryStatus(o.status) &&
+            (["ready", "out_for_delivery", "on the way", "rider assigned"].includes(String(o.status || "").toLowerCase()) ||
+              ["received", "on_the_way"].includes(String(o.rider_status || "").toLowerCase()))
+        );
+
         const historyStaffOrders = state.staffOrders.filter((o) => {
           if (!isHistoryStatus(o.status)) return false;
           const sFilter = state.historyStatusFilter;
@@ -1141,23 +1471,37 @@
 
         root.innerHTML = `
           <header class="sticky top-0 z-30 bg-[#12100e]/95 backdrop-blur border-b border-amber-500/20">
-            <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+            <div class="max-w-3xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div class="text-[11px] uppercase tracking-wider text-amber-400 font-semibold">
                   Maasin's OG • THC Burger Project PH • <span class="${state.storeOpen ? "text-emerald-400" : "text-rose-400"}">${state.storeOpen ? "OPEN" : "CLOSED"}</span>
                 </div>
                 <h1 class="text-lg font-extrabold tracking-tight text-white">THE HANGOVER CHEFS</h1>
               </div>
-              <div class="flex items-center gap-2">
-                <button id="btn-toggle-view" class="tap-target px-3 py-2 rounded-lg text-xs font-bold border ${
+              <div class="flex items-center gap-1.5">
+                <button id="btn-mode-customer" class="tap-target px-2.5 py-2 rounded-lg text-xs font-bold border ${
+                  state.viewMode === "customer"
+                    ? "bg-amber-500 text-stone-950 border-amber-400"
+                    : "bg-stone-900 text-stone-300 border-stone-700"
+                }">
+                  Menu
+                </button>
+                <button id="btn-mode-staff" class="tap-target px-2.5 py-2 rounded-lg text-xs font-bold border ${
                   state.viewMode === "staff"
                     ? "bg-amber-500 text-stone-950 border-amber-400"
                     : "bg-stone-900 text-amber-300 border-amber-500/40"
                 }">
-                  ${state.viewMode === "staff" ? "Customer View" : "Cashier / Staff"}
+                  Cashier
                 </button>
-                <button id="btn-open-settings" class="tap-target px-3 py-2 rounded-lg text-xs font-semibold bg-stone-900 text-stone-200 border border-stone-700">
-                  ${state.liveMode ? "Live DB" : "Setup"}
+                <button id="btn-mode-rider" class="tap-target px-2.5 py-2 rounded-lg text-xs font-bold border ${
+                  state.viewMode === "rider"
+                    ? "bg-sky-400 text-stone-950 border-sky-300"
+                    : "bg-stone-900 text-sky-300 border-sky-500/40"
+                }">
+                  Rider (${riderActiveDeliveries.length})
+                </button>
+                <button id="btn-open-settings" class="tap-target px-2.5 py-2 rounded-lg text-xs font-semibold bg-stone-900 text-stone-200 border border-stone-700">
+                  ${state.liveMode ? "Live" : "Setup"}
                 </button>
               </div>
             </div>
@@ -1172,7 +1516,7 @@
                 <button id="tab-cust-orders" class="tap-target flex-1 rounded-lg text-sm font-bold ${
                   state.customerTab === "orders" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
                 }">
-                  Orders / History (${state.customerOrders.length})
+                  Orders / Live Map (${state.customerOrders.length})
                 </button>
               </div>
             ` : ""}
@@ -1202,7 +1546,11 @@
           ` : ""}
 
           <main class="max-w-3xl mx-auto px-4 pt-4">
-            ${state.viewMode === "customer" ? renderCustomerView(filteredMenu) : renderStaffView(activeStaffOrders, historyStaffOrders)}
+            ${state.viewMode === "customer"
+              ? renderCustomerView(filteredMenu)
+              : state.viewMode === "rider"
+                ? renderRiderView(riderActiveDeliveries, historyStaffOrders)
+                : renderStaffView(activeStaffOrders, historyStaffOrders)}
           </main>
 
           ${state.viewMode === "customer" && state.storeOpen && state.customerTab === "menu" && cartCount > 0 && !state.checkoutOpen ? `
@@ -1225,16 +1573,20 @@
         `;
 
         bindEvents();
+        mountOrUpdateCustomerMap();
       }
 
       function renderCustomerView(filteredMenu) {
         if (state.customerTab === "orders") {
           const activeTracked = state.trackedOrderDetail;
+          const isDeliveryTracked = activeTracked && activeTracked.order_type === "delivery";
+          const rStatus = String(activeTracked?.rider_status || "").toLowerCase();
+
           return `
             <div class="space-y-4">
               <section class="rounded-2xl bg-stone-900/90 border border-stone-800 p-4 space-y-3">
-                <h2 class="text-base font-extrabold text-white">Track Order / Order History</h2>
-                <p class="text-xs text-stone-400">Enter your tracking token or order number to check live status, confirmed delivery fee, and payment status.</p>
+                <h2 class="text-base font-extrabold text-white">Track Order / Live Rider Map</h2>
+                <p class="text-xs text-stone-400">Enter your tracking token or order number to check live status and see your rider approaching on the map.</p>
                 <div class="flex gap-2">
                   <input id="input-lookup-token" type="text" value="${state.lookupTokenInput}" placeholder="Tracking token or e.g. 5"
                     class="tap-target flex-1 rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white focus:outline-none focus:border-amber-400" />
@@ -1246,34 +1598,11 @@
                 ${state.trackingMessage ? `<p class="text-xs text-rose-300">${state.trackingMessage}</p>` : ""}
               </section>
 
-              ${state.lastOrderReceipt ? `
-                <section class="rounded-2xl bg-emerald-950/30 border border-emerald-600/50 p-4 space-y-2">
-                  <div class="text-xs uppercase font-bold text-emerald-300">Latest Order Receipt</div>
-                  <div class="flex items-center justify-between">
-                    <span class="text-lg font-extrabold text-white">Order #${state.lastOrderReceipt.order_number}</span>
-                    <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-stone-900 text-amber-300 border border-amber-500/30">
-                      ${paymentLabel(state.lastOrderReceipt.payment_method)}
-                    </span>
-                  </div>
-                  <p class="text-xs text-stone-300">${state.lastOrderReceipt.summary}</p>
-                  <div class="text-xs text-stone-300 pt-1">
-                    Food Subtotal: <strong class="text-white">${formatPeso(state.lastOrderReceipt.food_subtotal)}</strong>
-                  </div>
-                  <div class="text-xs text-stone-300">
-                    Delivery Fee: ${
-                      state.lastOrderReceipt.delivery_fee_confirmed
-                        ? `<strong class="text-white">${formatPeso(state.lastOrderReceipt.delivery_fee)}</strong> (Confirmed)`
-                        : `<span class="text-amber-300">Estimated ${formatPeso(state.lastOrderReceipt.delivery_fee_estimate)} — awaits cashier confirmation</span>`
-                    }
-                  </div>
-                  <div class="text-sm font-bold text-amber-300">
-                    Final Total: ${
-                      state.lastOrderReceipt.delivery_fee_confirmed && state.lastOrderReceipt.final_total !== null
-                        ? formatPeso(state.lastOrderReceipt.final_total)
-                        : "Pending cashier delivery fee confirmation"
-                    }
-                  </div>
-                </section>
+              ${state.customerRiderAlert ? `
+                <div class="rounded-2xl bg-sky-950/90 border border-sky-400/60 p-3.5 text-sm font-bold text-sky-100 flex items-center justify-between gap-2">
+                  <span>${state.customerRiderAlert}</span>
+                  <button id="btn-dismiss-rider-alert" class="text-xs underline text-sky-300 shrink-0">Dismiss</button>
+                </div>
               ` : ""}
 
               ${activeTracked ? `
@@ -1287,6 +1616,29 @@
                       ${activeTracked.status}
                     </span>
                   </div>
+
+                  ${isDeliveryTracked ? `
+                    <div class="rounded-xl bg-stone-950 border border-sky-500/40 p-3 space-y-2.5">
+                      <div class="flex items-center justify-between text-xs">
+                        <span class="font-extrabold text-sky-300 uppercase tracking-wide">🛵 Live Rider Tracker</span>
+                        <span class="font-bold text-amber-300">
+                          ${rStatus === "on_the_way"
+                            ? "Rider On The Way"
+                            : rStatus === "received"
+                              ? "Rider Received Order"
+                              : rStatus === "done"
+                                ? "Delivered"
+                                : "Waiting for Rider"}
+                        </span>
+                      </div>
+                      <div id="customer-rider-map" class="w-full h-64 rounded-xl overflow-hidden border border-stone-800 z-10"></div>
+                      <div class="text-[11px] text-stone-400 flex justify-between">
+                        <span>🍔 THC Store • 🛵 Cartoon Rider Pin</span>
+                        <span>${activeTracked.rider_updated_at ? "Updated " + new Date(activeTracked.rider_updated_at).toLocaleTimeString() : "Awaiting GPS ping"}</span>
+                      </div>
+                    </div>
+                  ` : ""}
+
                   <div class="grid grid-cols-2 gap-2 text-xs bg-stone-950/80 p-3 rounded-xl border border-stone-800">
                     <div><span class="text-stone-400">Type:</span> <strong class="uppercase text-white">${activeTracked.order_type || "—"}</strong></div>
                     <div><span class="text-stone-400">Payment:</span> <strong class="text-white">${paymentLabel(activeTracked.payment_method)} (${activeTracked.payment_status || "pending"})</strong></div>
@@ -1327,7 +1679,7 @@
                           <div class="text-[11px] text-stone-500">${new Date(ord.created_at).toLocaleString()}</div>
                         </div>
                         <button data-select-token="${ord.tracking_token || ord.order_number}" class="btn-select-history tap-target px-3 rounded-lg bg-stone-800 hover:bg-stone-700 text-amber-300 text-xs font-bold shrink-0">
-                          View
+                          Track / View
                         </button>
                       </div>
                     `).join("")}
@@ -1433,6 +1785,154 @@
                   `;
                 }).join("")}
               </div>
+            `}
+          </div>
+        `;
+      }
+
+      function renderRiderView(riderDeliveries, historyOrders) {
+        if (state.liveMode && !state.staffSession) {
+          return `
+            <form id="form-staff-login" class="rounded-2xl bg-stone-900 border border-sky-500/40 p-5 space-y-4 max-w-md mx-auto">
+              <div>
+                <h2 class="text-lg font-extrabold text-white">🛵 THC Rider Portal Sign In</h2>
+                <p class="text-xs text-stone-400 mt-1">Sign in to view Ready deliveries and share live GPS location with customers.</p>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-stone-300 mb-1">Rider Email</label>
+                <input id="input-staff-email" type="email" required value="${state.staffEmail}" placeholder="rider@thc.local"
+                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-stone-300 mb-1">Password</label>
+                <input id="input-staff-password" type="password" required value="${state.staffPassword}" placeholder="••••••••"
+                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
+              </div>
+              ${state.staffAuthError ? `<p class="text-xs text-rose-400 font-semibold">${state.staffAuthError}</p>` : ""}
+              <button type="submit" ${state.staffLoading ? "disabled" : ""} class="tap-target w-full rounded-xl bg-sky-400 hover:bg-sky-300 text-stone-950 font-extrabold text-sm">
+                ${state.staffLoading ? "Signing in..." : "Sign In as Rider"}
+              </button>
+            </form>
+          `;
+        }
+
+        if (state.liveMode && !["manager", "cashier", "rider"].includes(state.staffRole)) {
+          return `
+            <div class="rounded-2xl bg-rose-950/40 border border-rose-700/60 p-5 space-y-3 max-w-md mx-auto">
+              <h2 class="text-lg font-extrabold text-rose-200">Rider Access Required</h2>
+              <p class="text-xs text-rose-200/80">Your account does not have a <code>rider</code>, <code>cashier</code>, or <code>manager</code> role in <code>staff_roles</code>.</p>
+              <button id="btn-staff-logout" class="tap-target px-4 rounded-xl bg-stone-800 text-white font-bold text-xs">Sign Out</button>
+            </div>
+          `;
+        }
+
+        const deliveryHistory = historyOrders.filter((o) => o.order_type === "delivery");
+
+        return `
+          <div class="space-y-4">
+            <div class="rounded-2xl bg-stone-900 border border-sky-500/40 p-3.5 flex flex-wrap items-center justify-between gap-2">
+              <div class="text-xs space-y-0.5">
+                <div class="font-extrabold text-sky-300 uppercase">🛵 Rider Dispatch & Live GPS</div>
+                <div class="text-stone-300">${state.riderGpsStatus}</div>
+              </div>
+              <div class="flex gap-2">
+                <button id="btn-staff-refresh" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-stone-200">Refresh</button>
+                ${state.staffSession ? `<button id="btn-staff-logout" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-rose-300">Sign Out</button>` : ""}
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <button id="rtab-active" class="tap-target rounded-xl text-xs font-extrabold ${
+                state.riderTab === "active" ? "bg-sky-400 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
+              }">
+                Ready / Active (${riderDeliveries.length})
+              </button>
+              <button id="rtab-history" class="tap-target rounded-xl text-xs font-extrabold ${
+                state.riderTab === "history" ? "bg-sky-400 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
+              }">
+                Delivery History (${deliveryHistory.length})
+              </button>
+            </div>
+
+            ${state.riderTab === "history" ? renderHistoryOrdersList(deliveryHistory) : `
+              ${riderDeliveries.length === 0 ? `
+                <div class="rounded-2xl bg-stone-900 border border-stone-800 p-8 text-center text-sm text-stone-400">
+                  No delivery orders marked <strong>Ready</strong> by the cashier yet.
+                </div>
+              ` : `
+                <div class="space-y-3">
+                  ${riderDeliveries.map((ord) => {
+                    const rStat = String(ord.rider_status || "unassigned").toLowerCase();
+                    const totalCollect = ord.final_total !== null && ord.final_total !== undefined
+                      ? ord.final_total
+                      : Number(ord.food_subtotal || 0) + Number(ord.delivery_fee ?? ord.delivery_fee_estimate ?? 0);
+                    const isCashDue = ord.payment_method === "cash" && ord.payment_status !== "paid";
+
+                    return `
+                      <div class="rounded-2xl bg-stone-900/95 border border-sky-500/30 p-4 space-y-3">
+                        <div class="flex items-start justify-between gap-2">
+                          <div>
+                            <div class="text-base font-extrabold text-white">#${ord.order_number} • ${ord.customer_name}</div>
+                            <a href="tel:${ord.phone}" class="text-xs font-bold text-sky-300 underline">${ord.phone}</a>
+                            <div class="text-xs text-amber-300 font-semibold mt-1">${ord.delivery_location || ""} — ${ord.delivery_address || ""}</div>
+                          </div>
+                          <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">
+                            ${rStat === "on_the_way" ? "ON THE WAY" : rStat === "received" ? "RECEIVED" : "READY FOR PICKUP"}
+                          </span>
+                        </div>
+
+                        <div class="bg-stone-950 rounded-xl p-3 border border-stone-800 text-xs space-y-1">
+                          ${(ord.items || []).map((it) => `
+                            <div class="text-stone-200">${it.quantity}x ${it.product_name}${it.flavor ? " (" + it.flavor + ")" : ""}</div>
+                          `).join("")}
+                          <div class="pt-1.5 mt-1.5 border-t border-stone-800 flex justify-between font-extrabold">
+                            <span class="${isCashDue ? "text-amber-300" : "text-emerald-300"}">
+                              ${isCashDue ? "COLLECT CASH (COD):" : "ALREADY PAID (" + paymentLabel(ord.payment_method) + "):"}
+                            </span>
+                            <span class="text-white text-sm">${formatPeso(totalCollect)}</span>
+                          </div>
+                        </div>
+
+                        <div class="grid grid-cols-3 gap-2 pt-1">
+                          <button
+                            type="button"
+                            data-rider-order="${ord.order_number}"
+                            data-rider-next="received"
+                            ${rStat === "received" || rStat === "on_the_way" ? "disabled" : ""}
+                            class="btn-rider-step tap-target rounded-xl text-xs font-extrabold ${
+                              rStat === "received" || rStat === "on_the_way"
+                                ? "bg-stone-800 text-stone-500 cursor-not-allowed"
+                                : "bg-amber-500 hover:bg-amber-400 text-stone-950"
+                            }">
+                            1. Received
+                          </button>
+
+                          <button
+                            type="button"
+                            data-rider-order="${ord.order_number}"
+                            data-rider-next="on_the_way"
+                            ${rStat === "on_the_way" ? "disabled" : ""}
+                            class="btn-rider-step tap-target rounded-xl text-xs font-extrabold ${
+                              rStat === "on_the_way"
+                                ? "bg-sky-900 text-sky-200 border border-sky-500"
+                                : "bg-sky-400 hover:bg-sky-300 text-stone-950"
+                            }">
+                            2. On the Way
+                          </button>
+
+                          <button
+                            type="button"
+                            data-rider-order="${ord.order_number}"
+                            data-rider-next="done"
+                            class="btn-rider-step tap-target rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold">
+                            3. Done
+                          </button>
+                        </div>
+                      </div>
+                    `;
+                  })}
+                </div>
+              `}
             `}
           </div>
         `;
@@ -1557,6 +2057,7 @@
                       <div class="text-base font-extrabold text-white">#${ord.order_number} • ${ord.customer_name}</div>
                       <div class="text-xs text-stone-400">${ord.phone} • <span class="uppercase font-bold text-amber-300">${ord.order_type}</span>${ord.delivery_location ? " (" + ord.delivery_location + ")" : ""}</div>
                       ${ord.delivery_address ? `<div class="text-xs text-stone-300 mt-0.5">${ord.delivery_address}</div>` : ""}
+                      ${ord.rider_status && ord.rider_status !== "unassigned" ? `<div class="text-[11px] text-sky-300 font-bold mt-0.5">🛵 Rider: ${ord.rider_status.toUpperCase()}</div>` : ""}
                     </div>
                     <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${ord.status}</span>
                   </div>
@@ -1632,8 +2133,8 @@
                       <button data-status-order="${ord.order_number}" data-next-status="preparing" class="btn-advance tap-target px-3.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-white font-bold text-xs">
                         Preparing
                       </button>
-                      <button data-status-order="${ord.order_number}" data-next-status="ready" class="btn-advance tap-target px-3.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-white font-bold text-xs">
-                        Ready
+                      <button data-status-order="${ord.order_number}" data-next-status="ready" class="btn-advance tap-target px-3.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-stone-950 font-extrabold text-xs">
+                        Ready ${isDelivery ? "→ Rider" : ""}
                       </button>
                       <button data-status-order="${ord.order_number}" data-next-status="completed" class="btn-advance tap-target px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs">
                         Mark Completed
@@ -2017,16 +2518,29 @@
       }
 
       function bindEvents() {
-        const btnView = document.getElementById("btn-toggle-view");
-        if (btnView) {
-          btnView.onclick = async () => {
-            state.viewMode = state.viewMode === "customer" ? "staff" : "customer";
-            if (state.viewMode === "staff" && state.liveMode && state.staffSession) {
-              await verifyStaffRole();
-            }
+        const btnCust = document.getElementById("btn-mode-customer");
+        if (btnCust) btnCust.onclick = () => { state.viewMode = "customer"; render(); };
+
+        const btnStaff = document.getElementById("btn-mode-staff");
+        if (btnStaff) {
+          btnStaff.onclick = async () => {
+            state.viewMode = "staff";
+            if (state.liveMode && state.staffSession) await verifyStaffRole();
             render();
           };
         }
+
+        const btnRider = document.getElementById("btn-mode-rider");
+        if (btnRider) {
+          btnRider.onclick = async () => {
+            state.viewMode = "rider";
+            if (state.liveMode && state.staffSession) await verifyStaffRole();
+            render();
+          };
+        }
+
+        const btnDismissAlert = document.getElementById("btn-dismiss-rider-alert");
+        if (btnDismissAlert) btnDismissAlert.onclick = () => { state.customerRiderAlert = ""; render(); };
 
         const btnGoOrdersClosed = document.getElementById("btn-go-orders-closed");
         if (btnGoOrdersClosed) {
@@ -2247,6 +2761,21 @@
 
         const stabStock = document.getElementById("stab-stock");
         if (stabStock) stabStock.onclick = () => { state.staffTab = "stock"; render(); };
+
+        const rtabActive = document.getElementById("rtab-active");
+        if (rtabActive) rtabActive.onclick = () => { state.riderTab = "active"; render(); };
+
+        const rtabHistory = document.getElementById("rtab-history");
+        if (rtabHistory) rtabHistory.onclick = () => { state.riderTab = "history"; render(); };
+
+        document.querySelectorAll(".btn-rider-step").forEach((btn) => {
+          btn.onclick = () => {
+            const ordNum = btn.getAttribute("data-rider-order");
+            const nextStep = btn.getAttribute("data-rider-next");
+            const ord = state.staffOrders.find((o) => String(o.order_number) === String(ordNum));
+            if (ord && nextStep) riderAction(ord, nextStep);
+          };
+        });
 
         document.querySelectorAll(".btn-copy-loyverse").forEach((btn) => {
           btn.onclick = () => {
