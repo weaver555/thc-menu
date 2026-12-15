@@ -212,7 +212,6 @@
           payment_reference: "MB-884120",
           payment_proof_path: null,
           payment_verification_note: null,
-          loyverse_receipt_number: null,
           created_at: new Date(Date.now() - 18 * 60000).toISOString(),
           items: [
             { product_name: "Beef Burger", flavor: null, quantity: 1, unit_price: 120, subtotal: 120 },
@@ -260,6 +259,67 @@
         if (key === "gcash") return "GCash";
         if (key === "cash") return "Cash";
         return method || "—";
+      }
+
+      function formatLoyverseOrderText(order, items) {
+        const name = order.customer_name || "";
+        const address = order.order_type === "pickup"
+          ? "PICKUP"
+          : [order.delivery_location, order.delivery_address].filter(Boolean).join(" - ");
+        const cell = order.phone || "";
+        const ordersList = (items || [])
+          .map((i) => {
+            const qty = i.quantity || 1;
+            const itemName = i.name || i.product_name || "";
+            const flavorSuffix = i.flavor ? ` (${i.flavor})` : "";
+            return `${qty}x ${itemName}${flavorSuffix}`.trim();
+          })
+          .join(", ");
+
+        const computedTotal = order.final_total !== null && order.final_total !== undefined
+          ? Number(order.final_total)
+          : Number(order.food_subtotal ?? order.total_amount ?? 0) +
+            (order.order_type === "delivery"
+              ? Number(order.delivery_fee ?? order.delivery_fee_estimate ?? 0)
+              : 0);
+
+        const totalFormatted = "₱" + Number(computedTotal || 0).toLocaleString("en-PH", {
+          minimumFractionDigits: Number(computedTotal || 0) % 1 === 0 ? 0 : 2,
+          maximumFractionDigits: 2
+        });
+
+        const payLabel = order.payment_method
+          ? `${paymentLabel(order.payment_method).toUpperCase()} (${order.payment_status || "unpaid"})`
+          : "CASH";
+
+        return [
+          "❗ PA-FILL UP IF MU-ORDER ❗",
+          "",
+          `NAME: ${name}`,
+          `ADDRESS: ${address}`,
+          `CELL #: ${cell}`,
+          `ORDER/S: ${ordersList}`,
+          `CASH AMOUNT: ${totalFormatted} [${payLabel}]`
+        ].join("\n");
+      }
+
+      async function copyLoyverseOrder(btn, encodedText) {
+        const text = decodeURIComponent(encodedText);
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch (_e) {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+        }
+        const orig = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => {
+          btn.textContent = orig;
+        }, 1500);
       }
 
       function statusBadgeClass(status) {
@@ -786,7 +846,6 @@
               payment_reference: selectedMethod !== "cash" ? form.paymentReference.trim() : null,
               payment_proof_path: form.proofFile ? form.proofFile.name : null,
               payment_verification_note: null,
-              loyverse_receipt_number: null,
               created_at: new Date().toISOString(),
               items: state.cart.map((c) => ({
                 product_name: c.name,
@@ -917,25 +976,8 @@
             });
             if (error) throw error;
 
-            let lvNotice = "";
-            if (accept) {
-              try {
-                const { data: lvData, error: lvErr } = await supabaseClient.functions.invoke("sync-loyverse-receipt", {
-                  body: { order_number: String(order.order_number) }
-                });
-                if (!lvErr && lvData && lvData.ok) {
-                  lvNotice = " • Loyverse Receipt #" + lvData.receipt_number;
-                } else {
-                  const errDetail = (lvData && lvData.error) || (lvErr && lvErr.message) || "check item names/SKUs";
-                  lvNotice = " • Loyverse note: " + errDetail;
-                }
-              } catch (invokeErr) {
-                lvNotice = " • Loyverse note: " + (invokeErr && invokeErr.message ? invokeErr.message : "sync error");
-              }
-            }
-
             await loadStaffOrders();
-            setToast(accept ? "Order confirmed" + lvNotice : "Order cancelled.");
+            setToast(accept ? "Order confirmed." : "Order cancelled.");
           } catch (err) {
             setToast("Action failed: " + err.message);
           }
@@ -1506,6 +1548,7 @@
                 ? state.feeDrafts[ord.order_number]
                 : (ord.delivery_fee !== null && ord.delivery_fee !== undefined ? ord.delivery_fee : (ord.delivery_fee_estimate ?? ""));
               const isElectronic = ord.payment_method === "gcash" || ord.payment_method === "maribank";
+              const loyverseText = encodeURIComponent(formatLoyverseOrderText(ord, ord.items || []));
 
               return `
                 <div class="rounded-2xl bg-stone-900/95 border border-stone-800 p-4 space-y-3">
@@ -1514,7 +1557,6 @@
                       <div class="text-base font-extrabold text-white">#${ord.order_number} • ${ord.customer_name}</div>
                       <div class="text-xs text-stone-400">${ord.phone} • <span class="uppercase font-bold text-amber-300">${ord.order_type}</span>${ord.delivery_location ? " (" + ord.delivery_location + ")" : ""}</div>
                       ${ord.delivery_address ? `<div class="text-xs text-stone-300 mt-0.5">${ord.delivery_address}</div>` : ""}
-                      ${ord.loyverse_receipt_number ? `<div class="text-[11px] text-emerald-300 font-semibold mt-0.5">Loyverse Receipt: #${ord.loyverse_receipt_number}</div>` : ""}
                     </div>
                     <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${ord.status}</span>
                   </div>
@@ -1573,6 +1615,12 @@
                   ` : ""}
 
                   <div class="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      data-loyverse-text="${loyverseText}"
+                      class="btn-copy-loyverse tap-target px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-extrabold text-xs">
+                      Copy for Loyverse
+                    </button>
                     ${isPending ? `
                       <button data-decide-order="${ord.order_number}" data-accept="true" class="btn-decide tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-xs">
                         Confirm Order ${isDelivery ? "& Fee" : ""}
@@ -1645,7 +1693,6 @@
                       <div>
                         Payment: <strong class="text-amber-300">${paymentLabel(ord.payment_method)}</strong> (${ord.payment_status || "—"})
                         ${ord.payment_reference ? ` • Ref: <code>${ord.payment_reference}</code>` : ""}
-                        ${ord.loyverse_receipt_number ? ` • Loyverse: <code>#${ord.loyverse_receipt_number}</code>` : ""}
                       </div>
                       <div class="font-extrabold text-white">
                         Total: ${ord.final_total !== null && ord.final_total !== undefined ? formatPeso(ord.final_total) : formatPeso(ord.food_subtotal ?? ord.total_amount)}
@@ -2200,6 +2247,13 @@
 
         const stabStock = document.getElementById("stab-stock");
         if (stabStock) stabStock.onclick = () => { state.staffTab = "stock"; render(); };
+
+        document.querySelectorAll(".btn-copy-loyverse").forEach((btn) => {
+          btn.onclick = () => {
+            const encoded = btn.getAttribute("data-loyverse-text") || "";
+            copyLoyverseOrder(btn, encoded);
+          };
+        });
 
         document.querySelectorAll(".input-fee-draft").forEach((inp) => {
           inp.oninput = () => {
