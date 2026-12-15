@@ -53,96 +53,45 @@
       const DEFAULT_SB_URL = "https://urkfayyrpmgcqfmsgshu.supabase.co";
       const DEFAULT_SB_KEY = "sb_publishable_Z1SYBoavkxWZuq01LM-8eA_2-v-Wuwp";
       const DEFAULT_MESSENGER_URL = "https://www.facebook.com/share/1A1z3P7pya/";
-
-      // Maasin City, Southern Leyte store coordinates
       const STORE_COORDS = [10.1325, 124.8448];
 
       const WING_FLAVORS = [
-        "Original",
-        "Buffalo",
-        "Cheesy",
-        "Volcano",
-        "Creamy",
-        "Buttered Garlic",
-        "Yangnyeom",
-        "Jack Daniels",
-        "Snow Cheese"
+        "Original", "Buffalo", "Cheesy", "Volcano", "Creamy",
+        "Buttered Garlic", "Yangnyeom", "Jack Daniels", "Snow Cheese"
       ];
 
       const DELIVERY_LOCATIONS = [
-        { name: "Maasin", fee: 30 },
-        { name: "Pacu", fee: 40 },
-        { name: "Kanturing", fee: 40 },
-        { name: "Basak", fee: 40 },
-        { name: "Combado P. Caimito", fee: 40 },
-        { name: "Soro-Soro", fee: 50 },
-        { name: "Pugaling", fee: 50 },
-        { name: "Monte Cueva", fee: 50 },
-        { name: "Lib-og", fee: 50 },
-        { name: "Combado GK", fee: 50 },
-        { name: "Nasaug", fee: 60 },
-        { name: "Ibarra", fee: 60 },
-        { name: "Badiang", fee: 60 },
-        { name: "Slem Village", fee: 70 },
-        { name: "Estrella", fee: 70 },
-        { name: "Maria Clara", fee: 70 },
-        { name: "Rizal", fee: 70 },
-        { name: "Mahayahay", fee: 70 },
-        { name: "Sagpon", fee: 80 },
-        { name: "Sudlonon Macla", fee: 80 },
-        { name: "Pasay", fee: 90 },
-        { name: "Manhilo", fee: 90 },
-        { name: "Dongon", fee: 100 },
-        { name: "Bastican", fee: 100 },
-        { name: "Ichon", fee: 100 },
-        { name: "Cambooc", fee: 100 },
-        { name: "Bugo", fee: 100 },
-        { name: "Tam-is", fee: 120 },
-        { name: "Sumayod", fee: 130 },
-        { name: "Looc", fee: 130 },
-        { name: "Amparo", fee: 150 },
-        { name: "Hantag", fee: 150 },
-        { name: "Tawid", fee: 150 },
-        { name: "Laboon", fee: 150 },
-        { name: "Kabulihan", fee: 150 },
-        { name: "Islaw", fee: 170 },
-        { name: "Mabini", fee: 180 },
-        { name: "San Joaquin", fee: 200 },
-        { name: "Guadalupe", fee: 200 },
-        { name: "Libhu", fee: 200 },
-        { name: "Panan-awan", fee: 200 },
-        { name: "San Jose", fee: 200 },
-        { name: "Macrohon Proper", fee: 200 },
-        { name: "Macrohon", fee: 250 },
-        { name: "Bantig", fee: 250 }
+        { name: "Maasin", fee: 30 }, { name: "Pacu", fee: 40 }, { name: "Kanturing", fee: 40 },
+        { name: "Basak", fee: 40 }, { name: "Combado P. Caimito", fee: 40 }, { name: "Soro-Soro", fee: 50 },
+        { name: "Pugaling", fee: 50 }, { name: "Monte Cueva", fee: 50 }, { name: "Lib-og", fee: 50 },
+        { name: "Combado GK", fee: 50 }, { name: "Nasaug", fee: 60 }, { name: "Ibarra", fee: 60 },
+        { name: "Badiang", fee: 60 }, { name: "Slem Village", fee: 70 }, { name: "Estrella", fee: 70 },
+        { name: "Maria Clara", fee: 70 }, { name: "Rizal", fee: 70 }, { name: "Mahayahay", fee: 70 },
+        { name: "Sagpon", fee: 80 }, { name: "Sudlonon Macla", fee: 80 }, { name: "Pasay", fee: 90 },
+        { name: "Manhilo", fee: 90 }, { name: "Dongon", fee: 100 }, { name: "Bastican", fee: 100 },
+        { name: "Ichon", fee: 100 }, { name: "Cambooc", fee: 100 }, { name: "Bugo", fee: 100 },
+        { name: "Tam-is", fee: 120 }, { name: "Sumayod", fee: 130 }, { name: "Looc", fee: 130 },
+        { name: "Amparo", fee: 150 }, { name: "Hantag", fee: 150 }, { name: "Tawid", fee: 150 },
+        { name: "Laboon", fee: 150 }, { name: "Kabulihan", fee: 150 }, { name: "Islaw", fee: 170 },
+        { name: "Mabini", fee: 180 }, { name: "San Joaquin", fee: 200 }, { name: "Guadalupe", fee: 200 },
+        { name: "Libhu", fee: 200 }, { name: "Panan-awan", fee: 200 }, { name: "San Jose", fee: 200 },
+        { name: "Macrohon Proper", fee: 200 }, { name: "Macrohon", fee: 250 }, { name: "Bantig", fee: 250 }
       ];
 
       const DEFAULT_PAYMENT_METHODS = {
         cash: {
-          method: "cash",
-          label: "Cash",
-          available: true,
-          account_name: null,
-          account_hint: null,
-          qr_url: null,
+          method: "cash", label: "Cash", available: true,
+          account_name: null, account_hint: null, qr_url: null,
           instructions: "Pay exact cash upon pickup or delivery."
         },
         gcash: {
-          method: "gcash",
-          label: "GCash",
-          available: false,
-          account_name: null,
-          account_hint: null,
-          qr_url: null,
+          method: "gcash", label: "GCash", available: false,
+          account_name: null, account_hint: null, qr_url: null,
           instructions: "GCash is temporarily unavailable. Please choose MariBank or Cash."
         },
         maribank: {
-          method: "maribank",
-          label: "MariBank",
-          available: true,
-          account_name: "MASAYUKI LOQUIAS",
-          account_hint: "MariBank (****3321)",
-          qr_url: "maribank-qr.jpg",
+          method: "maribank", label: "MariBank", available: true,
+          account_name: "MASAYUKI LOQUIAS", account_hint: "MariBank (****3321)", qr_url: "maribank-qr.jpg",
           instructions: "Scan the MariBank InstaPay QR code below, then enter your InstaPay reference number."
         }
       };
@@ -157,7 +106,6 @@
         { sku: "BWF-TEXAS-BBQ", name: "Texas BBQ", category: "Burger w/ Fries", price: 170, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
         { sku: "BWF-POUND-FOR-POUND", name: "Pound for Pound", category: "Burger w/ Fries", price: 210, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
         { sku: "BWF-TRIPPLE-DOUBLE", name: "Tripple Double", category: "Burger w/ Fries", price: 300, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
-
         { sku: "FRIES-PLAIN", name: "Plain", category: "Fries", price: 100, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Fries." },
         { sku: "FRIES-VEGETARIAN", name: "Vegetarian", category: "Fries", price: 130, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Fries." },
         { sku: "FRIES-EVERYTHING-BUT-CHEESE", name: "Everything But Cheese", category: "Fries", price: 120, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Fries." },
@@ -165,7 +113,6 @@
         { sku: "FRIES-CHICKEN-CHEESE", name: "Chicken Cheese Fries", category: "Fries", price: 150, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Fries." },
         { sku: "FRIES-BACON", name: "Bacon Fries", category: "Fries", price: 150, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Fries." },
         { sku: "FRIES-HUNGARIAN", name: "Hungarian Fries", category: "Fries", price: 150, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Fries." },
-
         { sku: "SILOG-CHICKFIL", name: "Chickfilsilog", category: "Silog", price: 140, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Silog." },
         { sku: "SILOG-LIEMPO", name: "Liemposilog", category: "Silog", price: 170, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Silog." },
         { sku: "SILOG-CHICKS", name: "Chicksilog", category: "Silog", price: 150, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Silog." },
@@ -175,77 +122,29 @@
         { sku: "SILOG-HUNGARIAN", name: "Hungariansilog", category: "Silog", price: 140, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Silog." },
         { sku: "SILOG-SISIG", name: "Sisigsilog", category: "Silog", price: 170, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Silog." },
         { sku: "SILOG-KAWALI", name: "Kawalisilog", category: "Silog", price: 170, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Silog." },
-
         { sku: "RICE-KAWALI", name: "Kawali", category: "Ricemeal", price: 140, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Ricemeal." },
         { sku: "RICE-SISIG-BAGNET", name: "Sisig Bagnet", category: "Ricemeal", price: 150, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Ricemeal." },
         { sku: "RICE-CHICKEN-FILLET", name: "Chicken Fillet", category: "Ricemeal", price: 130, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Ricemeal." },
         { sku: "RICE-HUNGARIAN", name: "Hungarian", category: "Ricemeal", price: 110, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Ricemeal." },
         { sku: "RICE-CREAMY-BURGERSTEAK", name: "Creamy Burgersteak", category: "Ricemeal", price: 130, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Ricemeal." },
-
         { sku: "WOMBO-C1", name: "C1 (1pc Burger, 2pcs Wings and Fries)", category: "Wombo Combo", price: 250, requires_flavor: true, flavor_count: 1, available: true, stock_qty: null, desc: "1pc Burger, 2pcs Wings and Fries. Choose 1 wing flavor." },
         { sku: "WOMBO-C2", name: "C2 (2pcs Burger, 6pcs Wings and Fries)", category: "Wombo Combo", price: 420, requires_flavor: true, flavor_count: 1, available: true, stock_qty: null, desc: "2pcs Burger, 6pcs Wings and Fries. Choose 1 wing flavor." },
         { sku: "WOMBO-C3", name: "C3 (4pcs Wings and Fries)", category: "Wombo Combo", price: 200, requires_flavor: true, flavor_count: 1, available: true, stock_qty: null, desc: "4pcs Wings and Fries. Choose 1 wing flavor." },
-
         { sku: "WINGS-2PC-STUDENT", name: "2 Pcs Wings (Student Meals)", category: "Flavored Wings & Platters", price: 69, requires_flavor: true, flavor_count: 1, available: true, stock_qty: null, desc: "2 pcs (Student Meals). Choose 1 flavor." },
         { sku: "WINGS-3PC-RICEMEAL", name: "3 Pcs Wings (Rice Meal)", category: "Flavored Wings & Platters", price: 130, requires_flavor: true, flavor_count: 1, available: true, stock_qty: null, desc: "3 pcs (Rice Meal). Choose 1 flavor." },
         { sku: "WINGS-PLATTER-7PC", name: "Platter (2 Flavors • 7 Pcs)", category: "Flavored Wings & Platters", price: 250, requires_flavor: true, flavor_count: 2, available: true, stock_qty: null, desc: "2 flavors • 7 pcs." },
         { sku: "WINGS-BARKADA-14PC", name: "Barkada (4 Flavors • 14 Pcs)", category: "Flavored Wings & Platters", price: 490, requires_flavor: true, flavor_count: 4, available: true, stock_qty: null, desc: "4 flavors • 14 pcs." },
         { sku: "WINGS-FAMILY-28PC", name: "Family (6 Flavors • 28 Pcs)", category: "Flavored Wings & Platters", price: 950, requires_flavor: true, flavor_count: 6, available: true, stock_qty: null, desc: "6 flavors • 28 pcs." },
-
         { sku: "ADDON-SAUCE-FLAVOR", name: "Per Sauce Flavor", category: "Add Ons", price: 50, requires_flavor: true, flavor_count: 1, available: true, stock_qty: null, desc: "Add on sauce flavor." },
         { sku: "ADDON-RICE", name: "Rice", category: "Add Ons", price: 25, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Add on rice." }
       ];
 
       const CATEGORIES = [
-        "All",
-        "Burger w/ Fries",
-        "Flavored Wings & Platters",
-        "Silog",
-        "Ricemeal",
-        "Fries",
-        "Wombo Combo",
-        "Add Ons"
+        "All", "Burger w/ Fries", "Flavored Wings & Platters", "Silog",
+        "Ricemeal", "Fries", "Wombo Combo", "Add Ons"
       ];
 
-      const HISTORY_STATUSES = [
-        "completed",
-        "Delivered",
-        "cancelled",
-        "Cancelled"
-      ];
-
-      const DEMO_ORDERS = [
-        {
-          id: "demo-1001",
-          order_number: "THC-1001",
-          tracking_token: "11111111-1111-4111-8111-111111111001",
-          customer_name: "Marco Santos",
-          phone: "09175550101",
-          order_type: "delivery",
-          delivery_location: "Maasin",
-          delivery_address: "14 Rizal Street, Maasin City",
-          notes: "",
-          status: "ready",
-          rider_status: "unassigned",
-          rider_lat: 10.1325,
-          rider_lng: 124.8448,
-          food_subtotal: 610,
-          delivery_fee_estimate: 30,
-          delivery_fee: 30,
-          delivery_fee_confirmed: true,
-          final_total: 640,
-          payment_method: "maribank",
-          payment_status: "paid",
-          payment_reference: "MB-884120",
-          payment_proof_path: null,
-          payment_verification_note: null,
-          created_at: new Date(Date.now() - 18 * 60000).toISOString(),
-          items: [
-            { product_name: "Beef Burger", flavor: null, quantity: 1, unit_price: 120, subtotal: 120 },
-            { product_name: "Barkada (4 Flavors • 14 Pcs)", flavor: "Cheesy, Volcano, Buttered Garlic, Snow Cheese", quantity: 1, unit_price: 490, subtotal: 490 }
-          ]
-        }
-      ];
+      const HISTORY_STATUSES = ["completed", "Delivered", "cancelled", "Cancelled"];
 
       function readJsonStorage(key, fallback) {
         try {
@@ -259,9 +158,7 @@
       }
 
       function writeJsonStorage(key, value) {
-        try {
-          localStorage.setItem(key, JSON.stringify(value));
-        } catch (_err) {}
+        try { localStorage.setItem(key, JSON.stringify(value)); } catch (_err) {}
       }
 
       function formatPeso(amount) {
@@ -317,8 +214,7 @@
           : "CASH";
 
         return [
-          "❗ PA-FILL UP IF MU-ORDER ❗",
-          "",
+          "❗ PA-FILL UP IF MU-ORDER ❗", "",
           `NAME: ${name}`,
           `ADDRESS: ${address}`,
           `CELL #: ${cell}`,
@@ -341,9 +237,7 @@
         }
         const orig = btn.textContent;
         btn.textContent = "Copied!";
-        setTimeout(() => {
-          btn.textContent = orig;
-        }, 1500);
+        setTimeout(() => { btn.textContent = orig; }, 1500);
       }
 
       function playCustomerNotificationChime() {
@@ -393,13 +287,16 @@
         return false;
       }
 
-      const initialPageParam = new URLSearchParams(window.location.search).get("page");
+      const rawPageParam = (new URLSearchParams(window.location.search).get("page") || "").toLowerCase();
+      const initialEntryPortal = ["cashier", "rider", "manager"].includes(rawPageParam) ? rawPageParam : "customer";
+      const initialViewMode = initialEntryPortal === "manager" ? "inspector" : (initialEntryPortal === "cashier" ? "staff" : initialEntryPortal);
 
       const state = {
+        entryPortal: initialEntryPortal, // 'customer' | 'cashier' | 'rider' | 'manager'
+        viewMode: initialViewMode,       // 'customer' | 'staff' | 'rider' | 'inspector'
         storeOpen: true,
         closedMessage: "we are close for now",
         scheduleNote: "We are open at 4pm up 2am and close Saturday.",
-        viewMode: initialPageParam === "rider" ? "rider" : (initialPageParam === "cashier" ? "staff" : "customer"),
         customerTab: "menu",
         staffTab: "active",
         riderTab: "active",
@@ -437,14 +334,14 @@
         settingsOpen: false,
         settingsError: "",
         liveMode: false,
-        connectionNotice: "Preview mode active with THC Burger Project PH menu. Connect Supabase Anon Key for live orders & staff login.",
+        connectionNotice: "Connected to THC Burger Project PH.",
         staffSession: null,
         staffRole: null,
         staffAuthError: "",
         staffEmail: "",
         staffPassword: "",
         staffLoading: false,
-        staffOrders: DEMO_ORDERS.map((o) => ({ ...o })),
+        staffOrders: [],
         activeRiderOrderNumber: null,
         riderGpsStatus: "GPS standby",
         riderLastCoords: null,
@@ -458,8 +355,11 @@
 
       let supabaseClient = null;
       let trackingChannel = null;
+      let staffRealtimeChannel = null;
       let customerMapInstance = null;
       let customerRiderMarker = null;
+      let inspectorMapInstance = null;
+      let inspectorMarkers = [];
       let riderWatchId = null;
       let riderWakeLock = null;
       let riderLastPushAt = 0;
@@ -488,7 +388,7 @@
         if (looksLikeServiceRoleKey(key)) {
           supabaseClient = null;
           state.liveMode = false;
-          state.settingsError = "Blocked: Do NOT enter a service_role or secret key. Use only the public anon/publishable key.";
+          state.settingsError = "Blocked: Use only the public anon/publishable key.";
           render();
           return;
         }
@@ -499,7 +399,7 @@
           state.connectionNotice = "Connected to Supabase (" + url + ").";
           const { data: sessData } = await supabaseClient.auth.getSession();
           state.staffSession = sessData && sessData.session ? sessData.session : null;
-          if (state.staffSession) {
+          if (state.staffSession && state.entryPortal !== "customer") {
             await verifyStaffRole();
           }
           await loadStoreStatus();
@@ -544,7 +444,7 @@
           }
         }
         state.storeOpen = nextOpen;
-        setToast(nextOpen ? "Store is now OPEN for customers." : "Store is now CLOSED (customers see: \"" + state.closedMessage + "\").");
+        setToast(nextOpen ? "Store is now OPEN for customers." : "Store is now CLOSED.");
       }
 
       async function syncPublicMenuAvailability() {
@@ -563,11 +463,7 @@
           });
           state.menu = state.menu.map((item) => {
             if (Object.prototype.hasOwnProperty.call(availMap, item.sku)) {
-              return {
-                ...item,
-                available: availMap[item.sku].available,
-                stock_qty: availMap[item.sku].stock_qty
-              };
+              return { ...item, available: availMap[item.sku].available, stock_qty: availMap[item.sku].stock_qty };
             }
             return item;
           });
@@ -623,6 +519,16 @@
         setToast(paymentLabel(key) + " is now " + (nextAvail ? "Available" : "Unavailable") + ".");
       }
 
+      function subscribeStaffOrdersRealtime() {
+        if (!supabaseClient || !state.liveMode || staffRealtimeChannel) return;
+        staffRealtimeChannel = supabaseClient
+          .channel("staff-orders-live")
+          .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, () => {
+            loadStaffOrders(true);
+          })
+          .subscribe();
+      }
+
       async function verifyStaffRole() {
         if (!supabaseClient || !state.staffSession) {
           state.staffRole = null;
@@ -636,12 +542,20 @@
           }
           const role = ["manager", "cashier", "rider"].includes(data) ? data : "unauthorized";
           state.staffRole = role;
-          if (role === "rider") {
+
+          if (role === "manager") {
+            if (state.entryPortal === "rider") state.viewMode = "rider";
+            else if (state.entryPortal === "cashier") state.viewMode = "staff";
+            else state.viewMode = "inspector";
+          } else if (role === "cashier") {
+            state.viewMode = "staff";
+          } else if (role === "rider") {
             state.viewMode = "rider";
+          }
+
+          if (["manager", "cashier", "rider"].includes(role)) {
             await loadStaffOrders();
-          } else if (role === "manager" || role === "cashier") {
-            if (state.viewMode !== "rider") state.viewMode = "staff";
-            await loadStaffOrders();
+            subscribeStaffOrdersRealtime();
           }
           return role;
         } catch (_err) {
@@ -650,10 +564,12 @@
         }
       }
 
-      async function loadStaffOrders() {
+      async function loadStaffOrders(silent) {
         if (!supabaseClient || !["manager", "cashier", "rider"].includes(state.staffRole)) return;
-        state.staffLoading = true;
-        render();
+        if (!silent) {
+          state.staffLoading = true;
+          render();
+        }
         try {
           const { data: activeData, error: activeErr } = await supabaseClient.rpc("staff_workflow_orders", { p_include_history: false });
           const { data: histData, error: histErr } = await supabaseClient.rpc("staff_workflow_orders", { p_include_history: true });
@@ -673,14 +589,13 @@
             }
           }
         } catch (err) {
-          setToast("Could not load orders: " + (err.message || "unknown error"));
+          if (!silent) setToast("Could not load orders: " + (err.message || "unknown error"));
         } finally {
           state.staffLoading = false;
           render();
         }
       }
 
-      // --- RIDER GPS & LIVE TRACKING LOGIC ---
       async function requestScreenWakeLock() {
         try {
           if ("wakeLock" in navigator && !riderWakeLock) {
@@ -746,10 +661,10 @@
                 });
               } catch (_err) {}
             }
-            if (state.viewMode === "rider") render();
+            if (state.viewMode === "rider" || state.viewMode === "inspector") render();
           },
           (err) => {
-            state.riderGpsStatus = "GPS warning: " + err.message + " (Allow Location in browser settings)";
+            state.riderGpsStatus = "GPS warning: " + err.message;
             if (state.viewMode === "rider") render();
           },
           { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
@@ -772,10 +687,6 @@
               setToast("Could not accept delivery: " + err.message);
               return;
             }
-          } else {
-            state.staffOrders = state.staffOrders.map((o) =>
-              String(o.order_number) === ordNum ? { ...o, rider_status: "received" } : o
-            );
           }
           setToast("Delivery #" + ordNum + " accepted! Customer notified.");
         } else if (nextRiderStatus === "on_the_way") {
@@ -796,19 +707,6 @@
               setToast("Could not start delivery: " + err.message);
               return;
             }
-          } else {
-            state.staffOrders = state.staffOrders.map((o) =>
-              String(o.order_number) === ordNum
-                ? {
-                    ...o,
-                    status: "out_for_delivery",
-                    rider_status: "on_the_way",
-                    rider_lat: initCoords[0],
-                    rider_lng: initCoords[1],
-                    rider_updated_at: new Date().toISOString()
-                  }
-                : o
-            );
           }
           setToast("On the way! Live map tracking started for Order #" + ordNum + ".");
         } else if (nextRiderStatus === "done") {
@@ -825,17 +723,6 @@
               setToast("Could not complete delivery: " + err.message);
               return;
             }
-          } else {
-            state.staffOrders = state.staffOrders.map((o) =>
-              String(o.order_number) === ordNum
-                ? {
-                    ...o,
-                    status: "completed",
-                    rider_status: "done",
-                    payment_status: o.payment_method === "cash" ? "paid" : o.payment_status
-                  }
-                : o
-            );
           }
           setToast("Order #" + ordNum + " marked Done and moved to History!");
         }
@@ -921,11 +808,56 @@
           L.marker(STORE_COORDS, { icon: storeIcon }).addTo(customerMapInstance);
           customerRiderMarker = L.marker(coords, { icon: cartoonIcon }).addTo(customerMapInstance);
         } else {
-          if (customerRiderMarker) {
-            customerRiderMarker.setLatLng(coords);
-          }
+          if (customerRiderMarker) customerRiderMarker.setLatLng(coords);
           customerMapInstance.panTo(coords, { animate: true });
         }
+      }
+
+      function mountOrUpdateInspectorMap(activeDeliveries) {
+        const mapEl = document.getElementById("manager-inspector-map");
+        if (!mapEl || typeof L === "undefined") {
+          if (inspectorMapInstance) {
+            try { inspectorMapInstance.remove(); } catch (_e) {}
+            inspectorMapInstance = null;
+            inspectorMarkers = [];
+          }
+          return;
+        }
+
+        const storeIcon = L.divIcon({
+          className: "cartoon-rider-pin",
+          html: `<div style="font-size:26px;line-height:1;">🍔</div><div class="cartoon-rider-badge" style="background:#10b981;color:#fff;">THC STORE</div>`,
+          iconSize: [68, 44],
+          iconAnchor: [34, 32]
+        });
+
+        if (!inspectorMapInstance || !mapEl._leaflet_id) {
+          inspectorMapInstance = L.map(mapEl).setView(STORE_COORDS, 14);
+          L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            maxZoom: 19,
+            attribution: "&copy; OpenStreetMap"
+          }).addTo(inspectorMapInstance);
+          L.marker(STORE_COORDS, { icon: storeIcon }).addTo(inspectorMapInstance);
+        }
+
+        inspectorMarkers.forEach((m) => {
+          try { inspectorMapInstance.removeLayer(m); } catch (_e) {}
+        });
+        inspectorMarkers = [];
+
+        activeDeliveries.forEach((ord) => {
+          const lat = Number(ord.rider_lat) || STORE_COORDS[0];
+          const lng = Number(ord.rider_lng) || STORE_COORDS[1];
+          const label = `#${ord.order_number} (${(ord.rider_email || "Rider").split("@")[0]})`;
+          const rIcon = L.divIcon({
+            className: "cartoon-rider-pin",
+            html: `<div style="font-size:30px;line-height:1;">🛵</div><div class="cartoon-rider-badge">${label}</div>`,
+            iconSize: [96, 48],
+            iconAnchor: [48, 36]
+          });
+          const mk = L.marker([lat, lng], { icon: rIcon }).addTo(inspectorMapInstance);
+          inspectorMarkers.push(mk);
+        });
       }
 
       function openFlavorModal(item) {
@@ -965,11 +897,8 @@
         const idx = state.cart.findIndex((c) => c.cartKey === cartKey);
         if (idx === -1) return;
         const nextQty = state.cart[idx].quantity + delta;
-        if (nextQty <= 0) {
-          state.cart.splice(idx, 1);
-        } else {
-          state.cart[idx].quantity = Math.min(99, nextQty);
-        }
+        if (nextQty <= 0) state.cart.splice(idx, 1);
+        else state.cart[idx].quantity = Math.min(99, nextQty);
         render();
       }
 
@@ -1001,36 +930,16 @@
         }
         const form = state.checkoutForm;
         const subtotal = getCartSubtotal();
-        if (state.cart.length === 0) {
-          state.checkoutError = "Your cart is empty.";
-          render();
-          return;
-        }
-        if (!form.customerName.trim() || form.customerName.trim().length < 2) {
-          state.checkoutError = "Please enter your name.";
-          render();
-          return;
-        }
-        if (!form.phone.trim() || form.phone.trim().length < 7) {
-          state.checkoutError = "Please enter a valid contact number.";
-          render();
-          return;
-        }
+        if (state.cart.length === 0) { state.checkoutError = "Your cart is empty."; render(); return; }
+        if (!form.customerName.trim() || form.customerName.trim().length < 2) { state.checkoutError = "Please enter your name."; render(); return; }
+        if (!form.phone.trim() || form.phone.trim().length < 7) { state.checkoutError = "Please enter a valid contact number."; render(); return; }
         if (form.orderType === "delivery") {
-          if (!form.deliveryLocation) {
-            state.checkoutError = "Please select a delivery location.";
-            render();
-            return;
-          }
-          if (!form.deliveryAddress.trim() || form.deliveryAddress.trim().length < 8) {
-            state.checkoutError = "Please enter your delivery address (house/street/landmark).";
-            render();
-            return;
-          }
+          if (!form.deliveryLocation) { state.checkoutError = "Please select a delivery location."; render(); return; }
+          if (!form.deliveryAddress.trim() || form.deliveryAddress.trim().length < 8) { state.checkoutError = "Please enter your delivery address."; render(); return; }
         }
         const selectedPmObj = state.paymentMethods[form.paymentMethod];
         if (!selectedPmObj || !selectedPmObj.available) {
-          state.checkoutError = paymentLabel(form.paymentMethod) + " is currently unavailable. Please choose an available payment method.";
+          state.checkoutError = paymentLabel(form.paymentMethod) + " is currently unavailable.";
           render();
           return;
         }
@@ -1043,12 +952,7 @@
         state.submittingOrder = true;
         render();
 
-        const payloadItems = state.cart.map((c) => ({
-          sku: c.sku,
-          quantity: c.quantity,
-          flavor: c.flavor || ""
-        }));
-
+        const payloadItems = state.cart.map((c) => ({ sku: c.sku, quantity: c.quantity, flavor: c.flavor || "" }));
         const selectedMethod = form.paymentMethod;
         const estFee = getEstimatedDeliveryFee();
 
@@ -1069,11 +973,7 @@
             let orderNumber = "";
             let trackingToken = "";
 
-            const { data: trackedRes, error: trackedErr } = await supabaseClient.rpc(
-              "submit_customer_order_with_tracking",
-              rpcParams
-            );
-
+            const { data: trackedRes, error: trackedErr } = await supabaseClient.rpc("submit_customer_order_with_tracking", rpcParams);
             if (!trackedErr && trackedRes) {
               orderNumber = String(trackedRes.order_number || "");
               trackingToken = String(trackedRes.tracking_token || "");
@@ -1097,14 +997,9 @@
             if (trackingToken && form.proofFile && selectedMethod !== "cash") {
               const cleanName = (form.proofFile.name || "receipt.jpg").replace(/[^a-zA-Z0-9._-]/g, "_");
               const objectPath = trackingToken + "/" + Date.now() + "-" + cleanName;
-              const { error: upErr } = await supabaseClient.storage
-                .from("payment-proofs")
-                .upload(objectPath, form.proofFile, { upsert: false });
+              const { error: upErr } = await supabaseClient.storage.from("payment-proofs").upload(objectPath, form.proofFile, { upsert: false });
               if (!upErr) {
-                await supabaseClient.rpc("customer_attach_payment_proof", {
-                  p_tracking_token: trackingToken,
-                  p_object_path: objectPath
-                });
+                await supabaseClient.rpc("customer_attach_payment_proof", { p_tracking_token: trackingToken, p_object_path: objectPath });
               }
             }
 
@@ -1129,61 +1024,6 @@
               state.lookupTokenInput = trackingToken;
               await fetchCustomerTracking(trackingToken);
             }
-          } else {
-            const fakeNum = "THC-" + String(Math.floor(1050 + Math.random() * 8900));
-            const fakeToken = "trk-" + Date.now();
-            const newOrder = {
-              id: fakeToken,
-              order_number: fakeNum,
-              tracking_token: fakeToken,
-              customer_name: form.customerName.trim(),
-              phone: form.phone.trim(),
-              order_type: form.orderType,
-              delivery_location: form.orderType === "delivery" ? form.deliveryLocation : null,
-              delivery_address: form.orderType === "delivery" ? form.deliveryAddress.trim() : null,
-              notes: form.notes.trim(),
-              status: "pending",
-              rider_status: "unassigned",
-              rider_lat: STORE_COORDS[0],
-              rider_lng: STORE_COORDS[1],
-              food_subtotal: subtotal,
-              delivery_fee_estimate: form.orderType === "delivery" ? estFee : 0,
-              delivery_fee: form.orderType === "pickup" ? 0 : null,
-              delivery_fee_confirmed: form.orderType === "pickup",
-              final_total: form.orderType === "pickup" ? subtotal : null,
-              payment_method: selectedMethod,
-              payment_status: selectedMethod === "cash" ? "unpaid" : "pending",
-              payment_reference: selectedMethod !== "cash" ? form.paymentReference.trim() : null,
-              payment_proof_path: form.proofFile ? form.proofFile.name : null,
-              payment_verification_note: null,
-              created_at: new Date().toISOString(),
-              items: state.cart.map((c) => ({
-                product_name: c.name,
-                flavor: c.flavor || null,
-                quantity: c.quantity,
-                unit_price: c.price,
-                subtotal: c.price * c.quantity
-              })),
-              payment_history: []
-            };
-            state.staffOrders = [newOrder, ...state.staffOrders];
-            const receipt = {
-              order_number: newOrder.order_number,
-              tracking_token: newOrder.tracking_token,
-              created_at: newOrder.created_at,
-              order_type: newOrder.order_type,
-              payment_method: selectedMethod,
-              payment_status: newOrder.payment_status,
-              food_subtotal: subtotal,
-              delivery_fee_estimate: newOrder.delivery_fee_estimate,
-              delivery_fee: newOrder.delivery_fee,
-              delivery_fee_confirmed: newOrder.delivery_fee_confirmed,
-              final_total: newOrder.final_total,
-              summary: state.cart.map((c) => c.quantity + "x " + c.name + (c.flavor ? " [" + c.flavor + "]" : "")).join(", ")
-            };
-            state.lastOrderReceipt = receipt;
-            state.trackedOrderDetail = newOrder;
-            saveCustomerOrderToHistory(receipt);
           }
 
           state.cart = [];
@@ -1192,7 +1032,7 @@
           state.checkoutForm.proofFile = null;
           state.checkoutForm.notes = "";
           state.customerTab = "orders";
-          setToast("Order submitted! Saved to your Orders / History.");
+          setToast("Order submitted! Saved to your Orders / Live Map.");
         } catch (err) {
           state.checkoutError = err && err.message ? err.message : "Failed to submit order.";
         } finally {
@@ -1209,26 +1049,13 @@
         render();
         try {
           if (supabaseClient && state.liveMode) {
-            const { data, error } = await supabaseClient.rpc("customer_order_tracking", {
-              p_tracking_token: query
-            });
+            const { data, error } = await supabaseClient.rpc("customer_order_tracking", { p_tracking_token: query });
             if (error) throw error;
             if (data) {
               state.trackedOrderDetail = data;
-              if (data.order_number) {
-                subscribeCustomerOrderRealtime(data.order_number);
-              }
+              if (data.order_number) subscribeCustomerOrderRealtime(data.order_number);
             } else {
               state.trackingMessage = "No order matched that tracking token.";
-            }
-          } else {
-            const found = state.staffOrders.find(
-              (o) => String(o.tracking_token) === query || String(o.order_number).toLowerCase() === query.toLowerCase()
-            );
-            if (found) {
-              state.trackedOrderDetail = found;
-            } else {
-              state.trackingMessage = "Order not found in current session history.";
             }
           }
         } catch (err) {
@@ -1243,7 +1070,7 @@
         e.preventDefault();
         state.staffAuthError = "";
         if (!supabaseClient || !state.liveMode) {
-          state.staffAuthError = "Connect your Supabase URL and Anon Key first to sign in.";
+          state.staffAuthError = "Supabase connection unavailable.";
           render();
           return;
         }
@@ -1268,6 +1095,10 @@
 
       async function staffLogout() {
         stopRiderGpsTracking();
+        if (staffRealtimeChannel && supabaseClient) {
+          try { supabaseClient.removeChannel(staffRealtimeChannel); } catch (_e) {}
+          staffRealtimeChannel = null;
+        }
         if (supabaseClient) {
           try { await supabaseClient.auth.signOut(); } catch (_e) {}
         }
@@ -1279,7 +1110,6 @@
       async function staffDecide(order, accept) {
         const draftVal = state.feeDrafts[order.order_number];
         const parsedFee = draftVal !== undefined && draftVal !== "" ? Number(draftVal) : null;
-
         if (supabaseClient && state.liveMode) {
           try {
             const { error } = await supabaseClient.rpc("staff_decide_order", {
@@ -1289,33 +1119,12 @@
               p_items_available: accept
             });
             if (error) throw error;
-
             await loadStaffOrders();
             setToast(accept ? "Order confirmed." : "Order cancelled.");
           } catch (err) {
             setToast("Action failed: " + err.message);
           }
-          return;
         }
-
-        const fee = order.order_type === "delivery"
-          ? (parsedFee !== null && !Number.isNaN(parsedFee) ? parsedFee : Number(order.delivery_fee_estimate || 0))
-          : 0;
-        const sub = Number(order.food_subtotal || 0);
-        state.staffOrders = state.staffOrders.map((o) => {
-          if (o.order_number !== order.order_number) return o;
-          if (!accept) {
-            return { ...o, status: "cancelled" };
-          }
-          return {
-            ...o,
-            status: "confirmed",
-            delivery_fee: fee,
-            delivery_fee_confirmed: true,
-            final_total: sub + fee
-          };
-        });
-        setToast(accept ? "Order confirmed (delivery fee confirmed: " + formatPeso(fee) + ")." : "Order moved to History (cancelled).");
       }
 
       async function staffVerifyPayment(order, approved) {
@@ -1333,19 +1142,7 @@
           } catch (err) {
             setToast("Verification failed: " + err.message);
           }
-          return;
         }
-
-        state.staffOrders = state.staffOrders.map((o) => {
-          if (o.order_number !== order.order_number) return o;
-          const nextStatus = approved ? "paid" : "rejected";
-          return {
-            ...o,
-            payment_status: nextStatus,
-            payment_verification_note: note || (approved ? "Verified by cashier" : "Rejected by cashier")
-          };
-        });
-        setToast(approved ? "Payment marked paid." : "Payment marked rejected.");
       }
 
       async function staffAdvanceStatus(order, nextStatus) {
@@ -1391,22 +1188,7 @@
           } catch (err) {
             setToast("Status update failed: " + err.message);
           }
-          return;
         }
-
-        state.staffOrders = state.staffOrders.map((o) => {
-          if (o.order_number !== order.order_number) return o;
-          return {
-            ...o,
-            status: nextStatus,
-            payment_status: nextStatus === "completed" && o.payment_method === "cash" ? "paid" : o.payment_status
-          };
-        });
-        setToast(
-          nextStatus === "ready" && order.order_type === "delivery"
-            ? "Marked Ready — automatically sent to Rider Portal!"
-            : "Order status: " + nextStatus + (isHistoryStatus(nextStatus) ? " (moved to Order History)" : "")
-        );
       }
 
       async function staffToggleStock(sku, nextAvail) {
@@ -1458,9 +1240,7 @@
             if (sFilter === "completed" && !["completed", "delivered"].includes(norm)) return false;
             if (sFilter === "cancelled" && !["cancelled", "canceled"].includes(norm)) return false;
           }
-          if (state.historyPaymentFilter !== "all" && o.payment_method !== state.historyPaymentFilter) {
-            return false;
-          }
+          if (state.historyPaymentFilter !== "all" && o.payment_method !== state.historyPaymentFilter) return false;
           const hq = state.historySearch.trim().toLowerCase();
           if (hq) {
             const hay = [o.order_number, o.customer_name, o.phone, o.payment_reference].filter(Boolean).join(" ").toLowerCase();
@@ -1469,6 +1249,9 @@
           return true;
         });
 
+        const isCustomerPortal = state.entryPortal === "customer";
+        const isManagerSignedIn = state.staffRole === "manager";
+
         root.innerHTML = `
           <header class="sticky top-0 z-30 bg-[#12100e]/95 backdrop-blur border-b border-amber-500/20">
             <div class="max-w-3xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-2">
@@ -1476,37 +1259,43 @@
                 <div class="text-[11px] uppercase tracking-wider text-amber-400 font-semibold">
                   Maasin's OG • THC Burger Project PH • <span class="${state.storeOpen ? "text-emerald-400" : "text-rose-400"}">${state.storeOpen ? "OPEN" : "CLOSED"}</span>
                 </div>
-                <h1 class="text-lg font-extrabold tracking-tight text-white">THE HANGOVER CHEFS</h1>
+                <h1 class="text-lg font-extrabold tracking-tight text-white">
+                  THE HANGOVER CHEFS
+                  ${!isCustomerPortal ? `<span class="ml-2 text-xs px-2 py-0.5 rounded bg-stone-800 text-amber-300 uppercase">${state.entryPortal}</span>` : ""}
+                </h1>
               </div>
-              <div class="flex items-center gap-1.5">
-                <button id="btn-mode-customer" class="tap-target px-2.5 py-2 rounded-lg text-xs font-bold border ${
-                  state.viewMode === "customer"
-                    ? "bg-amber-500 text-stone-950 border-amber-400"
-                    : "bg-stone-900 text-stone-300 border-stone-700"
-                }">
-                  Menu
-                </button>
-                <button id="btn-mode-staff" class="tap-target px-2.5 py-2 rounded-lg text-xs font-bold border ${
-                  state.viewMode === "staff"
-                    ? "bg-amber-500 text-stone-950 border-amber-400"
-                    : "bg-stone-900 text-amber-300 border-amber-500/40"
-                }">
-                  Cashier
-                </button>
-                <button id="btn-mode-rider" class="tap-target px-2.5 py-2 rounded-lg text-xs font-bold border ${
-                  state.viewMode === "rider"
-                    ? "bg-sky-400 text-stone-950 border-sky-300"
-                    : "bg-stone-900 text-sky-300 border-sky-500/40"
-                }">
-                  Rider (${riderActiveDeliveries.length})
-                </button>
-                <button id="btn-open-settings" class="tap-target px-2.5 py-2 rounded-lg text-xs font-semibold bg-stone-900 text-stone-200 border border-stone-700">
-                  ${state.liveMode ? "Live" : "Setup"}
-                </button>
-              </div>
+
+              ${!isCustomerPortal && isManagerSignedIn ? `
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button id="btn-mode-inspector" class="tap-target px-2.5 py-2 rounded-lg text-xs font-extrabold border ${
+                    state.viewMode === "inspector"
+                      ? "bg-purple-500 text-white border-purple-300"
+                      : "bg-stone-900 text-purple-300 border-purple-500/40"
+                  }">
+                    Inspect (${activeStaffOrders.length})
+                  </button>
+                  <button id="btn-mode-staff" class="tap-target px-2.5 py-2 rounded-lg text-xs font-extrabold border ${
+                    state.viewMode === "staff"
+                      ? "bg-amber-500 text-stone-950 border-amber-400"
+                      : "bg-stone-900 text-amber-300 border-amber-500/40"
+                  }">
+                    Cashier (${activeStaffOrders.length})
+                  </button>
+                  <button id="btn-mode-rider" class="tap-target px-2.5 py-2 rounded-lg text-xs font-extrabold border ${
+                    state.viewMode === "rider"
+                      ? "bg-sky-400 text-stone-950 border-sky-300"
+                      : "bg-stone-900 text-sky-300 border-sky-500/40"
+                  }">
+                    Deliver (${riderActiveDeliveries.length})
+                  </button>
+                  <button id="btn-open-settings" class="tap-target px-2.5 py-2 rounded-lg text-xs font-semibold bg-stone-900 text-stone-200 border border-stone-700">
+                    Setup
+                  </button>
+                </div>
+              ` : ""}
             </div>
 
-            ${state.viewMode === "customer" ? `
+            ${isCustomerPortal ? `
               <div class="max-w-3xl mx-auto px-4 pb-2 flex gap-2">
                 <button id="tab-cust-menu" class="tap-target flex-1 rounded-lg text-sm font-bold ${
                   state.customerTab === "menu" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
@@ -1522,23 +1311,8 @@
             ` : ""}
           </header>
 
-          <div class="max-w-3xl mx-auto px-4 pt-3">
-            <div class="rounded-xl px-3.5 py-2.5 text-xs border ${
-              state.liveMode
-                ? "bg-emerald-950/40 border-emerald-700/50 text-emerald-200"
-                : "bg-amber-950/30 border-amber-500/30 text-amber-200"
-            } flex flex-wrap items-center justify-between gap-2">
-              <span>${state.connectionNotice}</span>
-              ${state.viewMode === "customer" && state.messengerUrl ? `
-                <a href="${state.messengerUrl}" target="_blank" rel="noopener noreferrer" class="underline font-bold text-amber-300">
-                  Message Cashier Instead
-                </a>
-              ` : ""}
-            </div>
-          </div>
-
           ${state.toastMessage ? `
-            <div class="max-w-3xl mx-auto px-4 pt-2">
+            <div class="max-w-3xl mx-auto px-4 pt-3">
               <div class="rounded-xl bg-amber-500 text-stone-950 font-semibold text-sm px-4 py-2.5 shadow">
                 ${state.toastMessage}
               </div>
@@ -1546,14 +1320,12 @@
           ` : ""}
 
           <main class="max-w-3xl mx-auto px-4 pt-4">
-            ${state.viewMode === "customer"
+            ${isCustomerPortal
               ? renderCustomerView(filteredMenu)
-              : state.viewMode === "rider"
-                ? renderRiderView(riderActiveDeliveries, historyStaffOrders)
-                : renderStaffView(activeStaffOrders, historyStaffOrders)}
+              : renderStaffGateAndPortal(activeStaffOrders, riderActiveDeliveries, historyStaffOrders)}
           </main>
 
-          ${state.viewMode === "customer" && state.storeOpen && state.customerTab === "menu" && cartCount > 0 && !state.checkoutOpen ? `
+          ${isCustomerPortal && state.storeOpen && state.customerTab === "menu" && cartCount > 0 && !state.checkoutOpen ? `
             <div class="fixed bottom-0 inset-x-0 z-30 bg-[#181512]/95 border-t border-amber-500/40 backdrop-blur">
               <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
                 <div>
@@ -1574,6 +1346,181 @@
 
         bindEvents();
         mountOrUpdateCustomerMap();
+        if (state.viewMode === "inspector") {
+          mountOrUpdateInspectorMap(riderActiveDeliveries);
+        }
+      }
+
+      function renderStaffGateAndPortal(activeStaffOrders, riderActiveDeliveries, historyStaffOrders) {
+        if (!state.staffSession) {
+          const portalTitle = state.entryPortal === "rider"
+            ? "🛵 THC Rider Portal Sign In"
+            : state.entryPortal === "manager"
+              ? "👑 THC Manager Command Sign In"
+              : "🧾 THC Cashier Sign In";
+          const portalDesc = state.entryPortal === "rider"
+            ? "Sign in with your rider or manager account to view Ready deliveries."
+            : state.entryPortal === "manager"
+              ? "Sign in with your manager account to inspect riders, manage cashier orders, and deliver."
+              : "Sign in with your cashier or manager account.";
+
+          return `
+            <form id="form-staff-login" class="rounded-2xl bg-stone-900 border border-amber-500/40 p-5 space-y-4 max-w-md mx-auto">
+              <div>
+                <h2 class="text-lg font-extrabold text-white">${portalTitle}</h2>
+                <p class="text-xs text-stone-400 mt-1">${portalDesc}</p>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-stone-300 mb-1">Email</label>
+                <input id="input-staff-email" type="email" required value="${state.staffEmail}" placeholder="staff@thc.local"
+                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-stone-300 mb-1">Password</label>
+                <input id="input-staff-password" type="password" required value="${state.staffPassword}" placeholder="••••••••"
+                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
+              </div>
+              ${state.staffAuthError ? `<p class="text-xs text-rose-400 font-semibold">${state.staffAuthError}</p>` : ""}
+              <button type="submit" ${state.staffLoading ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-sm">
+                ${state.staffLoading ? "Signing in..." : "Sign In"}
+              </button>
+            </form>
+          `;
+        }
+
+        if (!["manager", "cashier", "rider"].includes(state.staffRole)) {
+          return `
+            <div class="rounded-2xl bg-rose-950/40 border border-rose-700/60 p-5 space-y-3 max-w-md mx-auto">
+              <h2 class="text-lg font-extrabold text-rose-200">Access Denied</h2>
+              <p class="text-xs text-rose-200/80">Your account does not have an authorized staff role.</p>
+              <button id="btn-staff-logout" class="tap-target px-4 rounded-xl bg-stone-800 text-white font-bold text-xs">Sign Out</button>
+            </div>
+          `;
+        }
+
+        // Role enforcement per separated URL
+        if (state.staffRole === "rider" && state.entryPortal !== "rider") {
+          return `
+            <div class="rounded-2xl bg-rose-950/40 border border-rose-700/60 p-5 space-y-3 max-w-md mx-auto">
+              <h2 class="text-lg font-extrabold text-rose-200">Rider Account Restriction</h2>
+              <p class="text-xs text-rose-200/80">Rider accounts can only access the Rider Portal (<code>?page=rider</code>).</p>
+              <div class="flex gap-2">
+                <a href="?page=rider" class="tap-target px-4 rounded-xl bg-sky-400 text-stone-950 font-extrabold text-xs flex items-center">Go to Rider Portal</a>
+                <button id="btn-staff-logout" class="tap-target px-4 rounded-xl bg-stone-800 text-white font-bold text-xs">Sign Out</button>
+              </div>
+            </div>
+          `;
+        }
+
+        if (state.staffRole === "cashier" && state.entryPortal === "manager") {
+          return `
+            <div class="rounded-2xl bg-rose-950/40 border border-rose-700/60 p-5 space-y-3 max-w-md mx-auto">
+              <h2 class="text-lg font-extrabold text-rose-200">Manager Access Only</h2>
+              <p class="text-xs text-rose-200/80">Cashier accounts cannot open the Manager Command view.</p>
+              <div class="flex gap-2">
+                <a href="?page=cashier" class="tap-target px-4 rounded-xl bg-amber-500 text-stone-950 font-extrabold text-xs flex items-center">Go to Cashier</a>
+                <button id="btn-staff-logout" class="tap-target px-4 rounded-xl bg-stone-800 text-white font-bold text-xs">Sign Out</button>
+              </div>
+            </div>
+          `;
+        }
+
+        if (state.viewMode === "inspector" && state.staffRole === "manager") {
+          return renderManagerInspectorView(activeStaffOrders, riderActiveDeliveries, historyStaffOrders);
+        }
+
+        if (state.viewMode === "rider") {
+          return renderRiderView(riderActiveDeliveries, historyStaffOrders);
+        }
+
+        return renderStaffView(activeStaffOrders, historyStaffOrders);
+      }
+
+      function renderManagerInspectorView(activeOrders, riderDeliveries, historyOrders) {
+        const cashierPending = activeOrders.filter((o) => ["pending", "Received", "confirmed", "preparing"].includes(o.status));
+        const completedToday = historyOrders.filter((o) => ["completed", "Delivered"].includes(o.status));
+
+        return `
+          <div class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 bg-stone-900 border border-purple-500/40 rounded-2xl p-3.5">
+              <div class="text-xs">
+                <span class="text-stone-400">Manager:</span>
+                <strong class="text-white">${state.staffSession.user.email}</strong>
+                <span class="ml-2 px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-bold uppercase">MANAGER</span>
+              </div>
+              <div class="flex gap-2">
+                <button id="btn-staff-refresh" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-stone-200">Refresh</button>
+                <button id="btn-staff-logout" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-rose-300">Sign Out</button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2 text-center">
+              <div class="rounded-2xl bg-stone-900 border border-amber-500/30 p-3">
+                <div class="text-lg font-extrabold text-amber-400">${cashierPending.length}</div>
+                <div class="text-[11px] text-stone-400 font-semibold">Cashier Queue</div>
+              </div>
+              <div class="rounded-2xl bg-stone-900 border border-sky-500/30 p-3">
+                <div class="text-lg font-extrabold text-sky-400">${riderDeliveries.length}</div>
+                <div class="text-[11px] text-stone-400 font-semibold">Active Riders</div>
+              </div>
+              <div class="rounded-2xl bg-stone-900 border border-emerald-500/30 p-3">
+                <div class="text-lg font-extrabold text-emerald-400">${completedToday.length}</div>
+                <div class="text-[11px] text-stone-400 font-semibold">Completed</div>
+              </div>
+            </div>
+
+            <section class="rounded-2xl bg-stone-900 border border-purple-500/40 p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <h2 class="text-sm font-extrabold text-purple-300 uppercase tracking-wide">📡 Live Rider Fleet Map Inspector</h2>
+                <span class="text-[11px] text-stone-400">${riderDeliveries.length} active delivery(s)</span>
+              </div>
+              <div id="manager-inspector-map" class="w-full h-64 rounded-xl overflow-hidden border border-stone-800 z-10"></div>
+            </section>
+
+            <section class="rounded-2xl bg-stone-900 border border-stone-800 p-4 space-y-3">
+              <h3 class="text-sm font-extrabold text-white">🛵 Rider Status Breakdown</h3>
+              ${riderDeliveries.length === 0 ? `
+                <p class="text-xs text-stone-400">No active deliveries in transit right now.</p>
+              ` : `
+                <div class="space-y-2">
+                  ${riderDeliveries.map((ord) => `
+                    <div class="rounded-xl bg-stone-950 border border-stone-800 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div class="font-extrabold text-white">#${ord.order_number} • ${ord.customer_name} (${ord.delivery_location || ""})</div>
+                        <div class="text-sky-300 font-semibold">Rider: ${ord.rider_email || "Unassigned"} • Step: ${(ord.rider_status || "ready").toUpperCase()}</div>
+                        <div class="text-[11px] text-stone-400">${ord.rider_updated_at ? "Last GPS: " + new Date(ord.rider_updated_at).toLocaleTimeString() : "No GPS ping yet"}</div>
+                      </div>
+                      <button id="btn-jump-deliver" class="tap-target px-3 rounded-lg bg-sky-400 text-stone-950 font-extrabold text-xs">
+                        Take Over / Deliver
+                      </button>
+                    </div>
+                  `).join("")}
+                </div>
+              `}
+            </section>
+
+            <section class="rounded-2xl bg-stone-900 border border-stone-800 p-4 space-y-3">
+              <h3 class="text-sm font-extrabold text-white">🧾 Cashier Queue Inspection</h3>
+              ${cashierPending.length === 0 ? `
+                <p class="text-xs text-stone-400">Cashier queue is clear.</p>
+              ` : `
+                <div class="space-y-2">
+                  ${cashierPending.map((ord) => `
+                    <div class="rounded-xl bg-stone-950 border border-stone-800 p-3 text-xs flex items-center justify-between gap-2">
+                      <div>
+                        <div class="font-extrabold text-white">#${ord.order_number} • ${ord.customer_name} (${ord.order_type.toUpperCase()})</div>
+                        <div class="text-stone-400">Status: <strong class="text-amber-300">${ord.status}</strong> • Pay: ${paymentLabel(ord.payment_method)} (${ord.payment_status})</div>
+                      </div>
+                      <button id="btn-jump-cashier" class="tap-target px-3 rounded-lg bg-amber-500 text-stone-950 font-extrabold text-xs">
+                        Open in Cashier
+                      </button>
+                    </div>
+                  `).join("")}
+                </div>
+              `}
+            </section>
+          </div>
+        `;
       }
 
       function renderCustomerView(filteredMenu) {
@@ -1588,7 +1535,7 @@
                 <h2 class="text-base font-extrabold text-white">Track Order / Live Rider Map</h2>
                 <p class="text-xs text-stone-400">Enter your tracking token or order number to check live status and see your rider approaching on the map.</p>
                 <div class="flex gap-2">
-                  <input id="input-lookup-token" type="text" value="${state.lookupTokenInput}" placeholder="Tracking token or e.g. 5"
+                  <input id="input-lookup-token" type="text" value="${state.lookupTokenInput}" placeholder="Tracking token or e.g. 15"
                     class="tap-target flex-1 rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white focus:outline-none focus:border-amber-400" />
                   <button id="btn-lookup-order" class="tap-target px-4 rounded-xl bg-amber-500 text-stone-950 font-bold text-sm">
                     Track
@@ -1791,53 +1738,18 @@
       }
 
       function renderRiderView(riderDeliveries, historyOrders) {
-        if (state.liveMode && !state.staffSession) {
-          return `
-            <form id="form-staff-login" class="rounded-2xl bg-stone-900 border border-sky-500/40 p-5 space-y-4 max-w-md mx-auto">
-              <div>
-                <h2 class="text-lg font-extrabold text-white">🛵 THC Rider Portal Sign In</h2>
-                <p class="text-xs text-stone-400 mt-1">Sign in to view Ready deliveries and share live GPS location with customers.</p>
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-stone-300 mb-1">Rider Email</label>
-                <input id="input-staff-email" type="email" required value="${state.staffEmail}" placeholder="rider@thc.local"
-                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-stone-300 mb-1">Password</label>
-                <input id="input-staff-password" type="password" required value="${state.staffPassword}" placeholder="••••••••"
-                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
-              </div>
-              ${state.staffAuthError ? `<p class="text-xs text-rose-400 font-semibold">${state.staffAuthError}</p>` : ""}
-              <button type="submit" ${state.staffLoading ? "disabled" : ""} class="tap-target w-full rounded-xl bg-sky-400 hover:bg-sky-300 text-stone-950 font-extrabold text-sm">
-                ${state.staffLoading ? "Signing in..." : "Sign In as Rider"}
-              </button>
-            </form>
-          `;
-        }
-
-        if (state.liveMode && !["manager", "cashier", "rider"].includes(state.staffRole)) {
-          return `
-            <div class="rounded-2xl bg-rose-950/40 border border-rose-700/60 p-5 space-y-3 max-w-md mx-auto">
-              <h2 class="text-lg font-extrabold text-rose-200">Rider Access Required</h2>
-              <p class="text-xs text-rose-200/80">Your account does not have a <code>rider</code>, <code>cashier</code>, or <code>manager</code> role in <code>staff_roles</code>.</p>
-              <button id="btn-staff-logout" class="tap-target px-4 rounded-xl bg-stone-800 text-white font-bold text-xs">Sign Out</button>
-            </div>
-          `;
-        }
-
         const deliveryHistory = historyOrders.filter((o) => o.order_type === "delivery");
 
         return `
           <div class="space-y-4">
             <div class="rounded-2xl bg-stone-900 border border-sky-500/40 p-3.5 flex flex-wrap items-center justify-between gap-2">
               <div class="text-xs space-y-0.5">
-                <div class="font-extrabold text-sky-300 uppercase">🛵 Rider Dispatch & Live GPS</div>
+                <div class="font-extrabold text-sky-300 uppercase">🛵 Rider Dispatch & Live GPS (${state.staffSession.user.email})</div>
                 <div class="text-stone-300">${state.riderGpsStatus}</div>
               </div>
               <div class="flex gap-2">
                 <button id="btn-staff-refresh" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-stone-200">Refresh</button>
-                ${state.staffSession ? `<button id="btn-staff-logout" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-rose-300">Sign Out</button>` : ""}
+                <button id="btn-staff-logout" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-rose-300">Sign Out</button>
               </div>
             </div>
 
@@ -1939,57 +1851,6 @@
       }
 
       function renderStaffView(activeOrders, historyOrders) {
-        if (!state.liveMode) {
-          return `
-            <div class="rounded-2xl bg-stone-900 border border-amber-500/30 p-5 space-y-3">
-              <h2 class="text-lg font-extrabold text-white">Staff / Cashier Dashboard</h2>
-              <p class="text-sm text-stone-300">
-                Connect your Supabase URL and public Anon Key in <strong>Setup</strong> to sign in with your verified staff account (<code>manager</code> or <code>cashier</code>).
-              </p>
-              <button id="btn-open-settings-inline" class="tap-target px-4 rounded-xl bg-amber-500 text-stone-950 font-extrabold text-sm">
-                Open Supabase Setup
-              </button>
-            </div>
-          `;
-        }
-
-        if (!state.staffSession) {
-          return `
-            <form id="form-staff-login" class="rounded-2xl bg-stone-900 border border-stone-800 p-5 space-y-4 max-w-md mx-auto">
-              <div>
-                <h2 class="text-lg font-extrabold text-white">Staff Sign In</h2>
-                <p class="text-xs text-stone-400 mt-1">Signed-in cashiers automatically enter the order & store dashboard.</p>
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-stone-300 mb-1">Staff Email</label>
-                <input id="input-staff-email" type="email" required value="${state.staffEmail}" placeholder="cashier@thc.local"
-                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-stone-300 mb-1">Password</label>
-                <input id="input-staff-password" type="password" required value="${state.staffPassword}" placeholder="••••••••"
-                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
-              </div>
-              ${state.staffAuthError ? `<p class="text-xs text-rose-400 font-semibold">${state.staffAuthError}</p>` : ""}
-              <button type="submit" ${state.staffLoading ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-sm">
-                ${state.staffLoading ? "Signing in..." : "Sign In"}
-              </button>
-            </form>
-          `;
-        }
-
-        if (state.staffRole !== "manager" && state.staffRole !== "cashier") {
-          return `
-            <div class="rounded-2xl bg-rose-950/40 border border-rose-700/60 p-5 space-y-3 max-w-md mx-auto">
-              <h2 class="text-lg font-extrabold text-rose-200">Access Denied</h2>
-              <p class="text-xs text-rose-200/80">Your account is signed in, but does not have an assigned <code>manager</code> or <code>cashier</code> role in <code>staff_roles</code>.</p>
-              <button id="btn-staff-logout" class="tap-target px-4 rounded-xl bg-stone-800 text-white font-bold text-xs">
-                Sign Out
-              </button>
-            </div>
-          `;
-        }
-
         return `
           <div class="space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-2 bg-stone-900 border border-stone-800 rounded-2xl p-3.5">
@@ -2116,9 +1977,7 @@
                   ` : ""}
 
                   <div class="flex flex-wrap gap-2 pt-1">
-                    <button
-                      type="button"
-                      data-loyverse-text="${loyverseText}"
+                    <button type="button" data-loyverse-text="${loyverseText}"
                       class="btn-copy-loyverse tap-target px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-extrabold text-xs">
                       Copy for Loyverse
                     </button>
@@ -2280,9 +2139,7 @@
                   const selected = state.pickedFlavors.includes(fl);
                   return `
                     <button data-flavor="${fl}" class="btn-flavor-choice tap-target px-3 rounded-xl text-xs font-bold border ${
-                      selected
-                        ? "bg-amber-500 text-stone-950 border-amber-300"
-                        : "bg-stone-950 text-stone-200 border-stone-700"
+                      selected ? "bg-amber-500 text-stone-950 border-amber-300" : "bg-stone-950 text-stone-200 border-stone-700"
                     }">
                       ${fl}
                     </button>
@@ -2396,11 +2253,7 @@
                       }">
                         <span>${pmInfo.label}</span>
                         <span class="text-[10px] font-bold ${
-                          !pmInfo.available
-                            ? "text-rose-400"
-                            : isSelected
-                              ? "text-stone-900"
-                              : "text-emerald-400"
+                          !pmInfo.available ? "text-rose-400" : isSelected ? "text-stone-900" : "text-emerald-400"
                         }">
                           ${pmInfo.available ? "Available" : "Unavailable"}
                         </span>
@@ -2489,28 +2342,19 @@
               </div>
               <div>
                 <label class="block text-xs font-bold text-stone-300 mb-1">Supabase Project URL</label>
-                <input id="input-sb-url" type="url" value="${state.sbUrl}"
-                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-xs text-white" />
+                <input id="input-sb-url" type="url" value="${state.sbUrl}" class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-xs text-white" />
               </div>
               <div>
-                <label class="block text-xs font-bold text-stone-300 mb-1">Supabase Public Anon / Publishable Key</label>
-                <input id="input-sb-key" type="password" value="${state.sbAnonKey}" placeholder="Paste anon/publishable key only"
-                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-xs text-white" />
-                <p class="text-[11px] text-stone-400 mt-1">Never paste a secret or service_role key.</p>
+                <label class="block text-xs font-bold text-stone-300 mb-1">Supabase Public Anon Key</label>
+                <input id="input-sb-key" type="password" value="${state.sbAnonKey}" class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-xs text-white" />
               </div>
               <div>
                 <label class="block text-xs font-bold text-stone-300 mb-1">"Message Cashier Instead" Link</label>
-                <input id="input-messenger-url" type="url" value="${state.messengerUrl}" placeholder="https://m.me/yourpage"
-                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-xs text-white" />
+                <input id="input-messenger-url" type="url" value="${state.messengerUrl}" class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-xs text-white" />
               </div>
               ${state.settingsError ? `<p class="text-xs text-rose-400 font-semibold">${state.settingsError}</p>` : ""}
               <div class="flex gap-2">
-                <button id="btn-clear-settings" type="button" class="tap-target px-3.5 rounded-xl bg-stone-800 text-stone-300 text-xs font-bold">
-                  Reset / Preview Mode
-                </button>
-                <button id="btn-save-settings" type="button" class="tap-target flex-1 rounded-xl bg-amber-500 text-stone-950 text-xs font-extrabold">
-                  Save & Connect
-                </button>
+                <button id="btn-save-settings" type="button" class="tap-target flex-1 rounded-xl bg-amber-500 text-stone-950 text-xs font-extrabold">Save & Connect</button>
               </div>
             </div>
           </div>
@@ -2518,43 +2362,29 @@
       }
 
       function bindEvents() {
-        const btnCust = document.getElementById("btn-mode-customer");
-        if (btnCust) btnCust.onclick = () => { state.viewMode = "customer"; render(); };
+        const btnInspector = document.getElementById("btn-mode-inspector");
+        if (btnInspector) btnInspector.onclick = () => { state.viewMode = "inspector"; render(); };
 
         const btnStaff = document.getElementById("btn-mode-staff");
-        if (btnStaff) {
-          btnStaff.onclick = async () => {
-            state.viewMode = "staff";
-            if (state.liveMode && state.staffSession) await verifyStaffRole();
-            render();
-          };
-        }
+        if (btnStaff) btnStaff.onclick = () => { state.viewMode = "staff"; render(); };
 
         const btnRider = document.getElementById("btn-mode-rider");
-        if (btnRider) {
-          btnRider.onclick = async () => {
-            state.viewMode = "rider";
-            if (state.liveMode && state.staffSession) await verifyStaffRole();
-            render();
-          };
-        }
+        if (btnRider) btnRider.onclick = () => { state.viewMode = "rider"; render(); };
+
+        const btnJumpDeliver = document.getElementById("btn-jump-deliver");
+        if (btnJumpDeliver) btnJumpDeliver.onclick = () => { state.viewMode = "rider"; render(); };
+
+        const btnJumpCashier = document.getElementById("btn-jump-cashier");
+        if (btnJumpCashier) btnJumpCashier.onclick = () => { state.viewMode = "staff"; render(); };
 
         const btnDismissAlert = document.getElementById("btn-dismiss-rider-alert");
         if (btnDismissAlert) btnDismissAlert.onclick = () => { state.customerRiderAlert = ""; render(); };
 
         const btnGoOrdersClosed = document.getElementById("btn-go-orders-closed");
-        if (btnGoOrdersClosed) {
-          btnGoOrdersClosed.onclick = () => {
-            state.customerTab = "orders";
-            render();
-          };
-        }
+        if (btnGoOrdersClosed) btnGoOrdersClosed.onclick = () => { state.customerTab = "orders"; render(); };
 
         const btnSettings = document.getElementById("btn-open-settings");
         if (btnSettings) btnSettings.onclick = () => { state.settingsError = ""; state.settingsOpen = true; render(); };
-
-        const btnSettingsInline = document.getElementById("btn-open-settings-inline");
-        if (btnSettingsInline) btnSettingsInline.onclick = () => { state.settingsError = ""; state.settingsOpen = true; render(); };
 
         const btnCloseSettings = document.getElementById("btn-close-settings");
         if (btnCloseSettings) btnCloseSettings.onclick = () => { state.settingsOpen = false; render(); };
@@ -2566,7 +2396,7 @@
             const k = (document.getElementById("input-sb-key")?.value || "").trim();
             const m = (document.getElementById("input-messenger-url")?.value || "").trim();
             if (looksLikeServiceRoleKey(k)) {
-              state.settingsError = "Service-role/secret keys are blocked here. Paste only the public anon key.";
+              state.settingsError = "Service-role keys are blocked here.";
               render();
               return;
             }
@@ -2578,21 +2408,6 @@
             localStorage.setItem(STORAGE_KEYS.MESSENGER_URL, state.messengerUrl);
             state.settingsOpen = false;
             await initSupabase(false);
-          };
-        }
-
-        const btnClearSettings = document.getElementById("btn-clear-settings");
-        if (btnClearSettings) {
-          btnClearSettings.onclick = () => {
-            localStorage.removeItem(STORAGE_KEYS.SB_KEY);
-            state.sbAnonKey = "";
-            state.liveMode = false;
-            supabaseClient = null;
-            state.staffSession = null;
-            state.staffRole = null;
-            state.connectionNotice = "Preview mode active with THC Burger Project PH menu.";
-            state.settingsOpen = false;
-            render();
           };
         }
 
@@ -2613,10 +2428,7 @@
         }
 
         document.querySelectorAll(".btn-category").forEach((btn) => {
-          btn.onclick = () => {
-            state.selectedCategory = btn.getAttribute("data-cat") || "All";
-            render();
-          };
+          btn.onclick = () => { state.selectedCategory = btn.getAttribute("data-cat") || "All"; render(); };
         });
 
         document.querySelectorAll(".btn-add-simple").forEach((btn) => {
@@ -2643,13 +2455,9 @@
             const fl = btn.getAttribute("data-flavor");
             const maxC = state.flavorModalItem ? (state.flavorModalItem.flavor_count || 1) : 1;
             if (!fl) return;
-            if (state.pickedFlavors.includes(fl)) {
-              state.pickedFlavors = state.pickedFlavors.filter((x) => x !== fl);
-            } else if (state.pickedFlavors.length < maxC) {
-              state.pickedFlavors = [...state.pickedFlavors, fl];
-            } else if (maxC === 1) {
-              state.pickedFlavors = [fl];
-            }
+            if (state.pickedFlavors.includes(fl)) state.pickedFlavors = state.pickedFlavors.filter((x) => x !== fl);
+            else if (state.pickedFlavors.length < maxC) state.pickedFlavors = [...state.pickedFlavors, fl];
+            else if (maxC === 1) state.pickedFlavors = [fl];
             render();
           };
         });
@@ -2657,9 +2465,7 @@
         const btnConfirmFlavor = document.getElementById("btn-confirm-flavor");
         if (btnConfirmFlavor) {
           btnConfirmFlavor.onclick = () => {
-            if (state.flavorModalItem && state.pickedFlavors.length > 0) {
-              addToCart(state.flavorModalItem, state.pickedFlavors);
-            }
+            if (state.flavorModalItem && state.pickedFlavors.length > 0) addToCart(state.flavorModalItem, state.pickedFlavors);
           };
         }
 
@@ -2670,16 +2476,11 @@
         if (btnCloseCheckout) btnCloseCheckout.onclick = () => { state.checkoutOpen = false; render(); };
 
         document.querySelectorAll(".btn-cart-qty").forEach((btn) => {
-          btn.onclick = () => {
-            updateCartQty(btn.getAttribute("data-cart-key"), Number(btn.getAttribute("data-delta")));
-          };
+          btn.onclick = () => updateCartQty(btn.getAttribute("data-cart-key"), Number(btn.getAttribute("data-delta")));
         });
 
         document.querySelectorAll(".btn-order-type").forEach((btn) => {
-          btn.onclick = () => {
-            state.checkoutForm.orderType = btn.getAttribute("data-order-type") || "pickup";
-            render();
-          };
+          btn.onclick = () => { state.checkoutForm.orderType = btn.getAttribute("data-order-type") || "pickup"; render(); };
         });
 
         document.querySelectorAll(".btn-pay-method").forEach((btn) => {
@@ -2714,14 +2515,9 @@
           checkoutFormEl.oninput = syncCheckoutFields;
           checkoutFormEl.onchange = () => {
             syncCheckoutFields();
-            if (document.activeElement && document.activeElement.id === "select-delivery-loc") {
-              render();
-            }
+            if (document.activeElement && document.activeElement.id === "select-delivery-loc") render();
           };
-          checkoutFormEl.onsubmit = (e) => {
-            syncCheckoutFields();
-            handleCustomerCheckoutSubmit(e);
-          };
+          checkoutFormEl.onsubmit = (e) => { syncCheckoutFields(); handleCustomerCheckoutSubmit(e); };
         }
 
         const lookupInput = document.getElementById("input-lookup-token");
@@ -2751,7 +2547,7 @@
         if (btnLogout) btnLogout.onclick = staffLogout;
 
         const btnRefresh = document.getElementById("btn-staff-refresh");
-        if (btnRefresh) btnRefresh.onclick = loadStaffOrders;
+        if (btnRefresh) btnRefresh.onclick = () => loadStaffOrders(false);
 
         const stabActive = document.getElementById("stab-active");
         if (stabActive) stabActive.onclick = () => { state.staffTab = "active"; render(); };
@@ -2778,10 +2574,7 @@
         });
 
         document.querySelectorAll(".btn-copy-loyverse").forEach((btn) => {
-          btn.onclick = () => {
-            const encoded = btn.getAttribute("data-loyverse-text") || "";
-            copyLoyverseOrder(btn, encoded);
-          };
+          btn.onclick = () => copyLoyverseOrder(btn, btn.getAttribute("data-loyverse-text") || "");
         });
 
         document.querySelectorAll(".input-fee-draft").forEach((inp) => {
@@ -2843,10 +2636,7 @@
 
         const btnToggleStore = document.getElementById("btn-toggle-store-open");
         if (btnToggleStore) {
-          btnToggleStore.onclick = () => {
-            const nextOpen = btnToggleStore.getAttribute("data-next-open") === "true";
-            staffToggleStoreOpen(nextOpen);
-          };
+          btnToggleStore.onclick = () => staffToggleStoreOpen(btnToggleStore.getAttribute("data-next-open") === "true");
         }
 
         document.querySelectorAll(".btn-toggle-pm").forEach((btn) => {
