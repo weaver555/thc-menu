@@ -53,7 +53,7 @@
       const DEFAULT_SB_URL = "https://urkfayyrpmgcqfmsgshu.supabase.co";
       const DEFAULT_SB_KEY = "sb_publishable_Z1SYBoavkxWZuq01LM-8eA_2-v-Wuwp";
       const DEFAULT_MESSENGER_URL = "https://www.facebook.com/share/1A1z3P7pya/";
-      const STORE_COORDS = [10.1325, 124.8448];
+      const DEFAULT_MAP_CENTER = [10.1325, 124.8448];
 
       const WING_FLAVORS = [
         "Original", "Buffalo", "Cheesy", "Volcano", "Creamy",
@@ -288,18 +288,17 @@
       }
 
       const rawPageParam = (new URLSearchParams(window.location.search).get("page") || "").toLowerCase();
-      const initialEntryPortal = ["cashier", "rider", "manager"].includes(rawPageParam) ? rawPageParam : "customer";
-      const initialViewMode = initialEntryPortal === "manager" ? "inspector" : (initialEntryPortal === "cashier" ? "staff" : initialEntryPortal);
+      const entryPortal = ["cashier", "rider", "manager"].includes(rawPageParam) ? rawPageParam : "customer";
 
       const state = {
-        entryPortal: initialEntryPortal, // 'customer' | 'cashier' | 'rider' | 'manager'
-        viewMode: initialViewMode,       // 'customer' | 'staff' | 'rider' | 'inspector'
+        entryPortal: entryPortal, // 'customer' | 'cashier' | 'rider' | 'manager'
         storeOpen: true,
         closedMessage: "we are close for now",
         scheduleNote: "We are open at 4pm up 2am and close Saturday.",
         customerTab: "menu",
         staffTab: "active",
         riderTab: "active",
+        managerTab: "overview",
         selectedCategory: "All",
         searchQuery: "",
         menu: MENU_ITEMS.map((i) => ({ ...i })),
@@ -334,9 +333,10 @@
         settingsOpen: false,
         settingsError: "",
         liveMode: false,
-        connectionNotice: "Connected to THC Burger Project PH.",
         staffSession: null,
         staffRole: null,
+        cashierSlotNumber: null,
+        activeCashierSlots: [],
         staffAuthError: "",
         staffEmail: "",
         staffPassword: "",
@@ -396,7 +396,6 @@
           supabaseClient = window.supabase.createClient(url, key);
           state.liveMode = true;
           state.settingsError = "";
-          state.connectionNotice = "Connected to Supabase (" + url + ").";
           const { data: sessData } = await supabaseClient.auth.getSession();
           state.staffSession = sessData && sessData.session ? sessData.session : null;
           if (state.staffSession && state.entryPortal !== "customer") {
@@ -408,7 +407,6 @@
           if (!silent) render();
         } catch (err) {
           state.liveMode = false;
-          state.connectionNotice = "Supabase client error: " + (err && err.message ? err.message : "check URL/key");
           render();
         }
       }
@@ -455,10 +453,7 @@
           const availMap = {};
           data.forEach((row) => {
             if (row && row.sku) {
-              availMap[row.sku] = {
-                available: row.available !== false,
-                stock_qty: row.stock_qty ?? null
-              };
+              availMap[row.sku] = { available: row.available !== false, stock_qty: row.stock_qty ?? null };
             }
           });
           state.menu = state.menu.map((item) => {
@@ -543,17 +538,15 @@
           const role = ["manager", "cashier", "rider"].includes(data) ? data : "unauthorized";
           state.staffRole = role;
 
-          if (role === "manager") {
-            if (state.entryPortal === "rider") state.viewMode = "rider";
-            else if (state.entryPortal === "cashier") state.viewMode = "staff";
-            else state.viewMode = "inspector";
-          } else if (role === "cashier") {
-            state.viewMode = "staff";
-          } else if (role === "rider") {
-            state.viewMode = "rider";
-          }
-
           if (["manager", "cashier", "rider"].includes(role)) {
+            if (state.entryPortal === "cashier" && ["manager", "cashier"].includes(role)) {
+              try {
+                const { data: slotNum } = await supabaseClient.rpc("claim_cashier_slot", { p_release: false });
+                state.cashierSlotNumber = slotNum || 1;
+              } catch (_e) {
+                state.cashierSlotNumber = 1;
+              }
+            }
             await loadStaffOrders();
             subscribeStaffOrdersRealtime();
           }
@@ -587,6 +580,13 @@
             if (!fbErr && Array.isArray(fallbackData)) {
               state.staffOrders = fallbackData;
             }
+          }
+
+          if (state.entryPortal === "manager" && state.staffRole === "manager") {
+            try {
+              const { data: slotsData } = await supabaseClient.rpc("get_active_cashier_slots");
+              if (Array.isArray(slotsData)) state.activeCashierSlots = slotsData;
+            } catch (_e) {}
           }
         } catch (err) {
           if (!silent) setToast("Could not load orders: " + (err.message || "unknown error"));
@@ -661,11 +661,11 @@
                 });
               } catch (_err) {}
             }
-            if (state.viewMode === "rider" || state.viewMode === "inspector") render();
+            if (state.entryPortal === "rider" || state.entryPortal === "manager") render();
           },
           (err) => {
             state.riderGpsStatus = "GPS warning: " + err.message;
-            if (state.viewMode === "rider") render();
+            if (state.entryPortal === "rider") render();
           },
           { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
         );
@@ -691,7 +691,7 @@
           setToast("Delivery #" + ordNum + " accepted! Customer notified.");
         } else if (nextRiderStatus === "on_the_way") {
           startRiderGpsTracking(ordNum);
-          const initCoords = state.riderLastCoords || STORE_COORDS;
+          const initCoords = state.riderLastCoords || DEFAULT_MAP_CENTER;
 
           if (supabaseClient && state.liveMode) {
             try {
@@ -749,13 +749,18 @@
               const prev = state.trackedOrderDetail || {};
               const prevRiderStatus = prev.rider_status || "";
               const nextRiderStatus = updated.rider_status || "";
+              const prevOrderStatus = prev.status || "";
+              const nextOrderStatus = updated.status || "";
 
               state.trackedOrderDetail = { ...prev, ...updated };
 
-              if (nextRiderStatus && nextRiderStatus !== prevRiderStatus) {
+              if (nextOrderStatus === "ready" && prevOrderStatus !== "ready") {
+                playCustomerNotificationChime();
+                state.customerRiderAlert = "🍔 Your food is READY for delivery! Waiting for rider pickup.";
+              } else if (nextRiderStatus && nextRiderStatus !== prevRiderStatus) {
                 playCustomerNotificationChime();
                 if (nextRiderStatus === "received") {
-                  state.customerRiderAlert = "🛵 Your rider has received your order and is preparing to depart!";
+                  state.customerRiderAlert = "🛵 Your rider has accepted your order at the kitchen!";
                 } else if (nextRiderStatus === "on_the_way") {
                   state.customerRiderAlert = "🛵 Rider is ON THE WAY! Watch the live map below as your rider approaches.";
                 } else if (nextRiderStatus === "done") {
@@ -780,33 +785,25 @@
           return;
         }
 
-        const lat = Number(ord.rider_lat) || STORE_COORDS[0];
-        const lng = Number(ord.rider_lng) || STORE_COORDS[1];
+        const lat = Number(ord.rider_lat) || DEFAULT_MAP_CENTER[0];
+        const lng = Number(ord.rider_lng) || DEFAULT_MAP_CENTER[1];
         const coords = [lat, lng];
 
-        const cartoonIcon = L.divIcon({
+        const riderIcon = L.divIcon({
           className: "cartoon-rider-pin",
-          html: `<div style="font-size:32px;line-height:1;">🛵</div><div class="cartoon-rider-badge">THC RIDER</div>`,
+          html: `<div style="font-size:34px;line-height:1;">🛵</div><div class="cartoon-rider-badge">RIDER</div>`,
           iconSize: [64, 48],
           iconAnchor: [32, 36]
         });
 
-        const storeIcon = L.divIcon({
-          className: "cartoon-rider-pin",
-          html: `<div style="font-size:26px;line-height:1;">🍔</div><div class="cartoon-rider-badge" style="background:#10b981;color:#fff;">THC STORE</div>`,
-          iconSize: [68, 44],
-          iconAnchor: [34, 32]
-        });
-
         if (!customerMapInstance || !mapEl._leaflet_id) {
-          customerMapInstance = L.map(mapEl).setView(coords, 15);
+          customerMapInstance = L.map(mapEl).setView(coords, 16);
           L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
             maxZoom: 19,
             attribution: "&copy; OpenStreetMap"
           }).addTo(customerMapInstance);
 
-          L.marker(STORE_COORDS, { icon: storeIcon }).addTo(customerMapInstance);
-          customerRiderMarker = L.marker(coords, { icon: cartoonIcon }).addTo(customerMapInstance);
+          customerRiderMarker = L.marker(coords, { icon: riderIcon }).addTo(customerMapInstance);
         } else {
           if (customerRiderMarker) customerRiderMarker.setLatLng(coords);
           customerMapInstance.panTo(coords, { animate: true });
@@ -824,20 +821,18 @@
           return;
         }
 
-        const storeIcon = L.divIcon({
-          className: "cartoon-rider-pin",
-          html: `<div style="font-size:26px;line-height:1;">🍔</div><div class="cartoon-rider-badge" style="background:#10b981;color:#fff;">THC STORE</div>`,
-          iconSize: [68, 44],
-          iconAnchor: [34, 32]
-        });
+        const focusCoords = (activeDeliveries[0] && activeDeliveries[0].rider_lat && activeDeliveries[0].rider_lng)
+          ? [Number(activeDeliveries[0].rider_lat), Number(activeDeliveries[0].rider_lng)]
+          : DEFAULT_MAP_CENTER;
 
         if (!inspectorMapInstance || !mapEl._leaflet_id) {
-          inspectorMapInstance = L.map(mapEl).setView(STORE_COORDS, 14);
+          inspectorMapInstance = L.map(mapEl).setView(focusCoords, 15);
           L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
             maxZoom: 19,
             attribution: "&copy; OpenStreetMap"
           }).addTo(inspectorMapInstance);
-          L.marker(STORE_COORDS, { icon: storeIcon }).addTo(inspectorMapInstance);
+        } else {
+          inspectorMapInstance.panTo(focusCoords, { animate: true });
         }
 
         inspectorMarkers.forEach((m) => {
@@ -846,17 +841,17 @@
         inspectorMarkers = [];
 
         activeDeliveries.forEach((ord) => {
-          const lat = Number(ord.rider_lat) || STORE_COORDS[0];
-          const lng = Number(ord.rider_lng) || STORE_COORDS[1];
-          const label = `#${ord.order_number} (${(ord.rider_email || "Rider").split("@")[0]})`;
+          const lat = Number(ord.rider_lat) || focusCoords[0];
+          const lng = Number(ord.rider_lng) || focusCoords[1];
+          const riderName = (ord.rider_email || "Rider").split("@")[0];
+          const label = `#${ord.order_number} • ${riderName}`;
           const rIcon = L.divIcon({
             className: "cartoon-rider-pin",
-            html: `<div style="font-size:30px;line-height:1;">🛵</div><div class="cartoon-rider-badge">${label}</div>`,
-            iconSize: [96, 48],
-            iconAnchor: [48, 36]
+            html: `<div style="font-size:32px;line-height:1;">🛵</div><div class="cartoon-rider-badge">${label}</div>`,
+            iconSize: [110, 48],
+            iconAnchor: [55, 36]
           });
-          const mk = L.marker([lat, lng], { icon: rIcon }).addTo(inspectorMapInstance);
-          inspectorMarkers.push(mk);
+          inspectorMarkers.push(L.marker([lat, lng], { icon: rIcon }).addTo(inspectorMapInstance));
         });
       }
 
@@ -1095,6 +1090,9 @@
 
       async function staffLogout() {
         stopRiderGpsTracking();
+        if (supabaseClient && state.entryPortal === "cashier") {
+          try { await supabaseClient.rpc("claim_cashier_slot", { p_release: true }); } catch (_e) {}
+        }
         if (staffRealtimeChannel && supabaseClient) {
           try { supabaseClient.removeChannel(staffRealtimeChannel); } catch (_e) {}
           staffRealtimeChannel = null;
@@ -1104,6 +1102,7 @@
         }
         state.staffSession = null;
         state.staffRole = null;
+        state.cashierSlotNumber = null;
         render();
       }
 
@@ -1250,7 +1249,9 @@
         });
 
         const isCustomerPortal = state.entryPortal === "customer";
-        const isManagerSignedIn = state.staffRole === "manager";
+        const portalBadgeLabel = state.entryPortal === "cashier"
+          ? `CASHIER ${state.cashierSlotNumber || ""}`.trim()
+          : state.entryPortal.toUpperCase();
 
         root.innerHTML = `
           <header class="sticky top-0 z-30 bg-[#12100e]/95 backdrop-blur border-b border-amber-500/20">
@@ -1261,36 +1262,14 @@
                 </div>
                 <h1 class="text-lg font-extrabold tracking-tight text-white">
                   THE HANGOVER CHEFS
-                  ${!isCustomerPortal ? `<span class="ml-2 text-xs px-2 py-0.5 rounded bg-stone-800 text-amber-300 uppercase">${state.entryPortal}</span>` : ""}
+                  ${!isCustomerPortal ? `<span class="ml-2 text-xs px-2 py-0.5 rounded bg-stone-800 text-amber-300 uppercase">${portalBadgeLabel}</span>` : ""}
                 </h1>
               </div>
 
-              ${!isCustomerPortal && isManagerSignedIn ? `
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <button id="btn-mode-inspector" class="tap-target px-2.5 py-2 rounded-lg text-xs font-extrabold border ${
-                    state.viewMode === "inspector"
-                      ? "bg-purple-500 text-white border-purple-300"
-                      : "bg-stone-900 text-purple-300 border-purple-500/40"
-                  }">
-                    Inspect (${activeStaffOrders.length})
-                  </button>
-                  <button id="btn-mode-staff" class="tap-target px-2.5 py-2 rounded-lg text-xs font-extrabold border ${
-                    state.viewMode === "staff"
-                      ? "bg-amber-500 text-stone-950 border-amber-400"
-                      : "bg-stone-900 text-amber-300 border-amber-500/40"
-                  }">
-                    Cashier (${activeStaffOrders.length})
-                  </button>
-                  <button id="btn-mode-rider" class="tap-target px-2.5 py-2 rounded-lg text-xs font-extrabold border ${
-                    state.viewMode === "rider"
-                      ? "bg-sky-400 text-stone-950 border-sky-300"
-                      : "bg-stone-900 text-sky-300 border-sky-500/40"
-                  }">
-                    Deliver (${riderActiveDeliveries.length})
-                  </button>
-                  <button id="btn-open-settings" class="tap-target px-2.5 py-2 rounded-lg text-xs font-semibold bg-stone-900 text-stone-200 border border-stone-700">
-                    Setup
-                  </button>
+              ${!isCustomerPortal && state.staffSession ? `
+                <div class="flex items-center gap-2">
+                  <button id="btn-staff-refresh" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-stone-200">Refresh</button>
+                  <button id="btn-staff-logout" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-rose-300">Sign Out</button>
                 </div>
               ` : ""}
             </div>
@@ -1322,7 +1301,7 @@
           <main class="max-w-3xl mx-auto px-4 pt-4">
             ${isCustomerPortal
               ? renderCustomerView(filteredMenu)
-              : renderStaffGateAndPortal(activeStaffOrders, riderActiveDeliveries, historyStaffOrders)}
+              : renderSeparatedStaffPortal(activeStaffOrders, riderActiveDeliveries, historyStaffOrders)}
           </main>
 
           ${isCustomerPortal && state.storeOpen && state.customerTab === "menu" && cartCount > 0 && !state.checkoutOpen ? `
@@ -1341,34 +1320,33 @@
 
           ${renderFlavorModal()}
           ${renderCheckoutModal(subtotal, estFee)}
-          ${renderSettingsModal()}
         `;
 
         bindEvents();
         mountOrUpdateCustomerMap();
-        if (state.viewMode === "inspector") {
+        if (state.entryPortal === "manager" && state.staffRole === "manager") {
           mountOrUpdateInspectorMap(riderActiveDeliveries);
         }
       }
 
-      function renderStaffGateAndPortal(activeStaffOrders, riderActiveDeliveries, historyStaffOrders) {
+      function renderSeparatedStaffPortal(activeStaffOrders, riderActiveDeliveries, historyStaffOrders) {
         if (!state.staffSession) {
-          const portalTitle = state.entryPortal === "rider"
-            ? "🛵 THC Rider Portal Sign In"
-            : state.entryPortal === "manager"
-              ? "👑 THC Manager Command Sign In"
-              : "🧾 THC Cashier Sign In";
-          const portalDesc = state.entryPortal === "rider"
-            ? "Sign in with your rider or manager account to view Ready deliveries."
-            : state.entryPortal === "manager"
-              ? "Sign in with your manager account to inspect riders, manage cashier orders, and deliver."
-              : "Sign in with your cashier or manager account.";
+          const titles = {
+            rider: "🛵 THC Rider Sign In",
+            cashier: "🧾 THC Cashier Sign In",
+            manager: "👑 THC Manager Inspector Sign In"
+          };
+          const descs = {
+            rider: "Sign in on this page to act as a Rider (accept Ready deliveries & share live GPS).",
+            cashier: "Sign in on this page to act as Cashier 1 (first login) or Cashier 2 (second login).",
+            manager: "Sign in as Manager to inspect live rider locations, orders on the way, and pending cashier orders."
+          };
 
           return `
             <form id="form-staff-login" class="rounded-2xl bg-stone-900 border border-amber-500/40 p-5 space-y-4 max-w-md mx-auto">
               <div>
-                <h2 class="text-lg font-extrabold text-white">${portalTitle}</h2>
-                <p class="text-xs text-stone-400 mt-1">${portalDesc}</p>
+                <h2 class="text-lg font-extrabold text-white">${titles[state.entryPortal]}</h2>
+                <p class="text-xs text-stone-400 mt-1">${descs[state.entryPortal]}</p>
               </div>
               <div>
                 <label class="block text-xs font-bold text-stone-300 mb-1">Email</label>
@@ -1392,128 +1370,136 @@
           return `
             <div class="rounded-2xl bg-rose-950/40 border border-rose-700/60 p-5 space-y-3 max-w-md mx-auto">
               <h2 class="text-lg font-extrabold text-rose-200">Access Denied</h2>
-              <p class="text-xs text-rose-200/80">Your account does not have an authorized staff role.</p>
+              <p class="text-xs text-rose-200/80">Your account is not registered in <code>staff_roles</code>.</p>
               <button id="btn-staff-logout" class="tap-target px-4 rounded-xl bg-stone-800 text-white font-bold text-xs">Sign Out</button>
             </div>
           `;
         }
 
-        // Role enforcement per separated URL
-        if (state.staffRole === "rider" && state.entryPortal !== "rider") {
-          return `
-            <div class="rounded-2xl bg-rose-950/40 border border-rose-700/60 p-5 space-y-3 max-w-md mx-auto">
-              <h2 class="text-lg font-extrabold text-rose-200">Rider Account Restriction</h2>
-              <p class="text-xs text-rose-200/80">Rider accounts can only access the Rider Portal (<code>?page=rider</code>).</p>
-              <div class="flex gap-2">
-                <a href="?page=rider" class="tap-target px-4 rounded-xl bg-sky-400 text-stone-950 font-extrabold text-xs flex items-center">Go to Rider Portal</a>
-                <button id="btn-staff-logout" class="tap-target px-4 rounded-xl bg-stone-800 text-white font-bold text-xs">Sign Out</button>
-              </div>
-            </div>
-          `;
-        }
-
-        if (state.staffRole === "cashier" && state.entryPortal === "manager") {
-          return `
-            <div class="rounded-2xl bg-rose-950/40 border border-rose-700/60 p-5 space-y-3 max-w-md mx-auto">
-              <h2 class="text-lg font-extrabold text-rose-200">Manager Access Only</h2>
-              <p class="text-xs text-rose-200/80">Cashier accounts cannot open the Manager Command view.</p>
-              <div class="flex gap-2">
-                <a href="?page=cashier" class="tap-target px-4 rounded-xl bg-amber-500 text-stone-950 font-extrabold text-xs flex items-center">Go to Cashier</a>
-                <button id="btn-staff-logout" class="tap-target px-4 rounded-xl bg-stone-800 text-white font-bold text-xs">Sign Out</button>
-              </div>
-            </div>
-          `;
-        }
-
-        if (state.viewMode === "inspector" && state.staffRole === "manager") {
-          return renderManagerInspectorView(activeStaffOrders, riderActiveDeliveries, historyStaffOrders);
-        }
-
-        if (state.viewMode === "rider") {
+        // Strict page-to-role separation:
+        // - If Manager logs into ?page=rider -> becomes Rider only
+        // - If Manager logs into ?page=cashier -> becomes Cashier 1 or Cashier 2
+        // - If Manager logs into ?page=manager -> becomes Manager Inspector
+        if (state.entryPortal === "rider") {
           return renderRiderView(riderActiveDeliveries, historyStaffOrders);
         }
 
-        return renderStaffView(activeStaffOrders, historyStaffOrders);
+        if (state.entryPortal === "cashier") {
+          if (state.staffRole === "rider") {
+            return `
+              <div class="rounded-2xl bg-rose-950/40 border border-rose-700/60 p-5 space-y-3 max-w-md mx-auto">
+                <h2 class="text-lg font-extrabold text-rose-200">Cashier Access Only</h2>
+                <p class="text-xs text-rose-200/80">Rider accounts must use <code>?page=rider</code>.</p>
+                <a href="?page=rider" class="tap-target inline-flex items-center px-4 rounded-xl bg-sky-400 text-stone-950 font-extrabold text-xs">Open Rider Login</a>
+              </div>
+            `;
+          }
+          return renderCashierView(activeStaffOrders, historyStaffOrders);
+        }
+
+        if (state.entryPortal === "manager") {
+          if (state.staffRole !== "manager") {
+            return `
+              <div class="rounded-2xl bg-rose-950/40 border border-rose-700/60 p-5 space-y-3 max-w-md mx-auto">
+                <h2 class="text-lg font-extrabold text-rose-200">Manager Inspector Only</h2>
+                <p class="text-xs text-rose-200/80">Only Manager accounts can inspect the fleet and cashier queues.</p>
+              </div>
+            `;
+          }
+          return renderManagerInspectorView(activeStaffOrders, riderActiveDeliveries, historyStaffOrders);
+        }
+
+        return "";
       }
 
       function renderManagerInspectorView(activeOrders, riderDeliveries, historyOrders) {
-        const cashierPending = activeOrders.filter((o) => ["pending", "Received", "confirmed", "preparing"].includes(o.status));
-        const completedToday = historyOrders.filter((o) => ["completed", "Delivered"].includes(o.status));
+        const cashierPendingOrders = activeOrders.filter((o) =>
+          ["pending", "Received", "confirmed", "preparing"].includes(String(o.status || ""))
+        );
+        const readyAndOnWayOrders = activeOrders.filter((o) =>
+          ["ready", "out_for_delivery", "on the way", "rider assigned"].includes(String(o.status || "").toLowerCase())
+        );
+
+        const c1 = state.activeCashierSlots.find((s) => s.slot === 1);
+        const c2 = state.activeCashierSlots.find((s) => s.slot === 2);
 
         return `
           <div class="space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-2 bg-stone-900 border border-purple-500/40 rounded-2xl p-3.5">
-              <div class="text-xs">
-                <span class="text-stone-400">Manager:</span>
-                <strong class="text-white">${state.staffSession.user.email}</strong>
-                <span class="ml-2 px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-bold uppercase">MANAGER</span>
+            <div class="rounded-2xl bg-stone-900 border border-purple-500/40 p-4 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-extrabold text-purple-300 uppercase tracking-wide">👑 Manager Live Inspection (${state.staffSession.user.email})</span>
+                <span class="text-[11px] text-emerald-400 font-bold">● Live Sync</span>
               </div>
-              <div class="flex gap-2">
-                <button id="btn-staff-refresh" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-stone-200">Refresh</button>
-                <button id="btn-staff-logout" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-rose-300">Sign Out</button>
+              <div class="grid grid-cols-2 gap-2 text-xs">
+                <div class="rounded-xl bg-stone-950 border border-stone-800 p-2.5">
+                  <div class="text-stone-400 text-[11px]">Cashier 1 (First Login)</div>
+                  <div class="font-bold text-amber-300 truncate">${c1 ? c1.email : "Offline"}</div>
+                </div>
+                <div class="rounded-xl bg-stone-950 border border-stone-800 p-2.5">
+                  <div class="text-stone-400 text-[11px]">Cashier 2 (Second Login)</div>
+                  <div class="font-bold text-amber-300 truncate">${c2 ? c2.email : "Offline"}</div>
+                </div>
               </div>
             </div>
 
             <div class="grid grid-cols-3 gap-2 text-center">
               <div class="rounded-2xl bg-stone-900 border border-amber-500/30 p-3">
-                <div class="text-lg font-extrabold text-amber-400">${cashierPending.length}</div>
-                <div class="text-[11px] text-stone-400 font-semibold">Cashier Queue</div>
+                <div class="text-xl font-extrabold text-amber-400">${cashierPendingOrders.length}</div>
+                <div class="text-[11px] text-stone-400 font-semibold">Cashier Pending</div>
               </div>
               <div class="rounded-2xl bg-stone-900 border border-sky-500/30 p-3">
-                <div class="text-lg font-extrabold text-sky-400">${riderDeliveries.length}</div>
-                <div class="text-[11px] text-stone-400 font-semibold">Active Riders</div>
+                <div class="text-xl font-extrabold text-sky-400">${readyAndOnWayOrders.length}</div>
+                <div class="text-[11px] text-stone-400 font-semibold">Ready / On Way</div>
               </div>
               <div class="rounded-2xl bg-stone-900 border border-emerald-500/30 p-3">
-                <div class="text-lg font-extrabold text-emerald-400">${completedToday.length}</div>
-                <div class="text-[11px] text-stone-400 font-semibold">Completed</div>
+                <div class="text-xl font-extrabold text-emerald-400">${historyOrders.length}</div>
+                <div class="text-[11px] text-stone-400 font-semibold">History</div>
               </div>
             </div>
 
-            <section class="rounded-2xl bg-stone-900 border border-purple-500/40 p-4 space-y-3">
+            <section class="rounded-2xl bg-stone-900 border border-purple-500/40 p-4 space-y-2.5">
               <div class="flex items-center justify-between">
-                <h2 class="text-sm font-extrabold text-purple-300 uppercase tracking-wide">📡 Live Rider Fleet Map Inspector</h2>
-                <span class="text-[11px] text-stone-400">${riderDeliveries.length} active delivery(s)</span>
+                <h2 class="text-sm font-extrabold text-purple-300 uppercase tracking-wide">🛵 Live Rider Location Map</h2>
+                <span class="text-[11px] text-stone-400">${riderDeliveries.length} active rider(s)</span>
               </div>
               <div id="manager-inspector-map" class="w-full h-64 rounded-xl overflow-hidden border border-stone-800 z-10"></div>
             </section>
 
-            <section class="rounded-2xl bg-stone-900 border border-stone-800 p-4 space-y-3">
-              <h3 class="text-sm font-extrabold text-white">🛵 Rider Status Breakdown</h3>
-              ${riderDeliveries.length === 0 ? `
-                <p class="text-xs text-stone-400">No active deliveries in transit right now.</p>
+            <section class="rounded-2xl bg-stone-900 border border-sky-500/30 p-4 space-y-2.5">
+              <h3 class="text-sm font-extrabold text-sky-300 uppercase">Orders Ready / On The Way (${readyAndOnWayOrders.length})</h3>
+              ${readyAndOnWayOrders.length === 0 ? `
+                <p class="text-xs text-stone-400">No orders currently waiting for rider or on the way.</p>
               ` : `
                 <div class="space-y-2">
-                  ${riderDeliveries.map((ord) => `
-                    <div class="rounded-xl bg-stone-950 border border-stone-800 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div class="font-extrabold text-white">#${ord.order_number} • ${ord.customer_name} (${ord.delivery_location || ""})</div>
-                        <div class="text-sky-300 font-semibold">Rider: ${ord.rider_email || "Unassigned"} • Step: ${(ord.rider_status || "ready").toUpperCase()}</div>
-                        <div class="text-[11px] text-stone-400">${ord.rider_updated_at ? "Last GPS: " + new Date(ord.rider_updated_at).toLocaleTimeString() : "No GPS ping yet"}</div>
+                  ${readyAndOnWayOrders.map((ord) => `
+                    <div class="rounded-xl bg-stone-950 border border-stone-800 p-3 text-xs space-y-1">
+                      <div class="flex justify-between font-extrabold">
+                        <span class="text-white">#${ord.order_number} • ${ord.customer_name} (${ord.delivery_location || "Pickup"})</span>
+                        <span class="text-sky-300 uppercase">${ord.rider_status || ord.status}</span>
                       </div>
-                      <button id="btn-jump-deliver" class="tap-target px-3 rounded-lg bg-sky-400 text-stone-950 font-extrabold text-xs">
-                        Take Over / Deliver
-                      </button>
+                      <div class="text-stone-400">
+                        Rider: <strong class="text-amber-300">${ord.rider_email || "Waiting for rider"}</strong>
+                        ${ord.rider_updated_at ? " • GPS ping " + new Date(ord.rider_updated_at).toLocaleTimeString() : ""}
+                      </div>
                     </div>
                   `).join("")}
                 </div>
               `}
             </section>
 
-            <section class="rounded-2xl bg-stone-900 border border-stone-800 p-4 space-y-3">
-              <h3 class="text-sm font-extrabold text-white">🧾 Cashier Queue Inspection</h3>
-              ${cashierPending.length === 0 ? `
-                <p class="text-xs text-stone-400">Cashier queue is clear.</p>
+            <section class="rounded-2xl bg-stone-900 border border-amber-500/30 p-4 space-y-2.5">
+              <h3 class="text-sm font-extrabold text-amber-300 uppercase">Cashier Orders Pending (${cashierPendingOrders.length})</h3>
+              ${cashierPendingOrders.length === 0 ? `
+                <p class="text-xs text-stone-400">No pending orders in the cashier queue.</p>
               ` : `
                 <div class="space-y-2">
-                  ${cashierPending.map((ord) => `
-                    <div class="rounded-xl bg-stone-950 border border-stone-800 p-3 text-xs flex items-center justify-between gap-2">
+                  ${cashierPendingOrders.map((ord) => `
+                    <div class="rounded-xl bg-stone-950 border border-stone-800 p-3 text-xs flex justify-between items-center gap-2">
                       <div>
                         <div class="font-extrabold text-white">#${ord.order_number} • ${ord.customer_name} (${ord.order_type.toUpperCase()})</div>
-                        <div class="text-stone-400">Status: <strong class="text-amber-300">${ord.status}</strong> • Pay: ${paymentLabel(ord.payment_method)} (${ord.payment_status})</div>
+                        <div class="text-stone-400">${(ord.items || []).map((i) => i.quantity + "x " + i.product_name).join(", ")}</div>
                       </div>
-                      <button id="btn-jump-cashier" class="tap-target px-3 rounded-lg bg-amber-500 text-stone-950 font-extrabold text-xs">
-                        Open in Cashier
-                      </button>
+                      <span class="px-2.5 py-1 rounded-full text-[11px] font-bold border ${statusBadgeClass(ord.status)}">${ord.status}</span>
                     </div>
                   `).join("")}
                 </div>
@@ -1527,15 +1513,31 @@
         if (state.customerTab === "orders") {
           const activeTracked = state.trackedOrderDetail;
           const isDeliveryTracked = activeTracked && activeTracked.order_type === "delivery";
-          const rStatus = String(activeTracked?.rider_status || "").toLowerCase();
+          const oStat = String(activeTracked?.status || "").toLowerCase();
+          const rStat = String(activeTracked?.rider_status || "").toLowerCase();
+
+          // Grab-style 5-step progress indicator
+          let grabStep = 1;
+          if (["confirmed", "preparing"].includes(oStat)) grabStep = 2;
+          if (oStat === "ready" && (!rStat || rStat === "unassigned" || rStat === "received")) grabStep = 3;
+          if (oStat === "out_for_delivery" || rStat === "on_the_way") grabStep = 4;
+          if (["completed", "delivered"].includes(oStat) || rStat === "done") grabStep = 5;
+
+          const grabSteps = [
+            { step: 1, label: "Order Placed" },
+            { step: 2, label: "Preparing" },
+            { step: 3, label: isDeliveryTracked ? "Food Ready for Delivery" : "Ready for Pickup" },
+            { step: 4, label: isDeliveryTracked ? "Rider Incoming" : "Collected" },
+            { step: 5, label: "Delivered" }
+          ];
 
           return `
             <div class="space-y-4">
               <section class="rounded-2xl bg-stone-900/90 border border-stone-800 p-4 space-y-3">
-                <h2 class="text-base font-extrabold text-white">Track Order / Live Rider Map</h2>
-                <p class="text-xs text-stone-400">Enter your tracking token or order number to check live status and see your rider approaching on the map.</p>
+                <h2 class="text-base font-extrabold text-white">Track Order & Live Rider</h2>
+                <p class="text-xs text-stone-400">Enter your tracking token or order number to see if your food is ready and watch your rider incoming.</p>
                 <div class="flex gap-2">
-                  <input id="input-lookup-token" type="text" value="${state.lookupTokenInput}" placeholder="Tracking token or e.g. 15"
+                  <input id="input-lookup-token" type="text" value="${state.lookupTokenInput}" placeholder="Tracking token or order #"
                     class="tap-target flex-1 rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white focus:outline-none focus:border-amber-400" />
                   <button id="btn-lookup-order" class="tap-target px-4 rounded-xl bg-amber-500 text-stone-950 font-bold text-sm">
                     Track
@@ -1556,32 +1558,53 @@
                 <section class="rounded-2xl bg-stone-900/90 border border-amber-500/30 p-4 space-y-3">
                   <div class="flex items-center justify-between gap-2">
                     <div>
-                      <div class="text-xs text-stone-400">Live Order Status</div>
-                      <h3 class="text-lg font-extrabold text-white">#${activeTracked.order_number}</h3>
+                      <div class="text-xs text-stone-400">Order #${activeTracked.order_number}</div>
+                      <h3 class="text-base font-extrabold text-white">
+                        ${grabStep === 5
+                          ? "Delivered"
+                          : grabStep === 4
+                            ? "🛵 Rider Incoming (On the Way)"
+                            : grabStep === 3
+                              ? "🍔 Food is Ready for Delivery!"
+                              : grabStep === 2
+                                ? "👨‍🍳 Kitchen is Preparing Your Food"
+                                : "Order Received by Cashier"}
+                      </h3>
                     </div>
                     <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(activeTracked.status)}">
                       ${activeTracked.status}
                     </span>
                   </div>
 
+                  <div class="grid grid-cols-5 gap-1 pt-1">
+                    ${grabSteps.map((s) => `
+                      <div class="space-y-1">
+                        <div class="h-2 rounded-full ${grabStep >= s.step ? "bg-emerald-400" : "bg-stone-800"}"></div>
+                        <div class="text-[10px] leading-tight font-bold ${grabStep >= s.step ? "text-emerald-300" : "text-stone-500"}">${s.label}</div>
+                      </div>
+                    `).join("")}
+                  </div>
+
                   ${isDeliveryTracked ? `
-                    <div class="rounded-xl bg-stone-950 border border-sky-500/40 p-3 space-y-2.5">
+                    <div class="rounded-xl bg-stone-950 border border-sky-500/40 p-3 space-y-2">
                       <div class="flex items-center justify-between text-xs">
-                        <span class="font-extrabold text-sky-300 uppercase tracking-wide">🛵 Live Rider Tracker</span>
+                        <span class="font-extrabold text-sky-300 uppercase tracking-wide">🛵 Live Rider Map</span>
                         <span class="font-bold text-amber-300">
-                          ${rStatus === "on_the_way"
-                            ? "Rider On The Way"
-                            : rStatus === "received"
-                              ? "Rider Received Order"
-                              : rStatus === "done"
-                                ? "Delivered"
-                                : "Waiting for Rider"}
+                          ${rStat === "on_the_way"
+                            ? "Rider Incoming"
+                            : rStat === "received"
+                              ? "Rider Picked Up Food"
+                              : rStat === "done"
+                                ? "Arrived / Delivered"
+                                : oStat === "ready"
+                                  ? "Food Ready • Assigning Rider"
+                                  : "Preparing Food"}
                         </span>
                       </div>
                       <div id="customer-rider-map" class="w-full h-64 rounded-xl overflow-hidden border border-stone-800 z-10"></div>
                       <div class="text-[11px] text-stone-400 flex justify-between">
-                        <span>🍔 THC Store • 🛵 Cartoon Rider Pin</span>
-                        <span>${activeTracked.rider_updated_at ? "Updated " + new Date(activeTracked.rider_updated_at).toLocaleTimeString() : "Awaiting GPS ping"}</span>
+                        <span>🛵 Live Rider Location</span>
+                        <span>${activeTracked.rider_updated_at ? "Updated " + new Date(activeTracked.rider_updated_at).toLocaleTimeString() : "Waiting for rider GPS"}</span>
                       </div>
                     </div>
                   ` : ""}
@@ -1598,17 +1621,6 @@
                       <strong class="text-amber-300">${activeTracked.delivery_fee_confirmed && activeTracked.final_total !== null ? formatPeso(activeTracked.final_total) : "Awaiting confirmation"}</strong>
                     </div>
                   </div>
-                  ${Array.isArray(activeTracked.items) && activeTracked.items.length > 0 ? `
-                    <div class="space-y-1 text-xs">
-                      <div class="font-bold text-stone-300">Items</div>
-                      ${activeTracked.items.map((it) => `
-                        <div class="flex justify-between text-stone-300 bg-stone-950/50 px-3 py-1.5 rounded-lg">
-                          <span>${it.quantity}x ${it.product_name}${it.flavor ? " (" + it.flavor + ")" : ""}</span>
-                          ${it.subtotal !== undefined ? `<span>${formatPeso(it.subtotal)}</span>` : ""}
-                        </div>
-                      `).join("")}
-                    </div>
-                  ` : ""}
                 </section>
               ` : ""}
 
@@ -1742,15 +1754,9 @@
 
         return `
           <div class="space-y-4">
-            <div class="rounded-2xl bg-stone-900 border border-sky-500/40 p-3.5 flex flex-wrap items-center justify-between gap-2">
-              <div class="text-xs space-y-0.5">
-                <div class="font-extrabold text-sky-300 uppercase">🛵 Rider Dispatch & Live GPS (${state.staffSession.user.email})</div>
-                <div class="text-stone-300">${state.riderGpsStatus}</div>
-              </div>
-              <div class="flex gap-2">
-                <button id="btn-staff-refresh" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-stone-200">Refresh</button>
-                <button id="btn-staff-logout" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-rose-300">Sign Out</button>
-              </div>
+            <div class="rounded-2xl bg-stone-900 border border-sky-500/40 p-3.5 text-xs space-y-0.5">
+              <div class="font-extrabold text-sky-300 uppercase">🛵 Active Rider Mode (${state.staffSession.user.email})</div>
+              <div class="text-stone-300">${state.riderGpsStatus}</div>
             </div>
 
             <div class="grid grid-cols-2 gap-2">
@@ -1789,7 +1795,7 @@
                             <div class="text-xs text-amber-300 font-semibold mt-1">${ord.delivery_location || ""} — ${ord.delivery_address || ""}</div>
                           </div>
                           <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">
-                            ${rStat === "on_the_way" ? "ON THE WAY" : rStat === "received" ? "RECEIVED" : "READY FOR PICKUP"}
+                            ${rStat === "on_the_way" ? "ON THE WAY" : rStat === "received" ? "RECEIVED" : "FOOD READY"}
                           </span>
                         </div>
 
@@ -1850,19 +1856,16 @@
         `;
       }
 
-      function renderStaffView(activeOrders, historyOrders) {
+      function renderCashierView(activeOrders, historyOrders) {
         return `
           <div class="space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-2 bg-stone-900 border border-stone-800 rounded-2xl p-3.5">
+            <div class="flex flex-wrap items-center justify-between gap-2 bg-stone-900 border border-amber-500/30 rounded-2xl p-3.5">
               <div class="text-xs">
-                <span class="text-stone-400">Signed in as</span>
-                <strong class="text-white">${state.staffSession.user.email || "Staff"}</strong>
-                <span class="ml-2 px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold uppercase">${state.staffRole}</span>
+                <span class="text-stone-400">Active Station:</span>
+                <strong class="text-amber-300 uppercase">CASHIER ${state.cashierSlotNumber || 1}</strong>
+                <span class="text-stone-300 ml-1">(${state.staffSession.user.email})</span>
               </div>
-              <div class="flex gap-2">
-                <button id="btn-staff-refresh" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-stone-200">Refresh</button>
-                <button id="btn-staff-logout" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-rose-300">Sign Out</button>
-              </div>
+              <span class="text-[11px] text-emerald-400 font-bold">● Live Queue</span>
             </div>
 
             <div class="grid grid-cols-3 gap-2">
@@ -2331,85 +2334,12 @@
         `;
       }
 
-      function renderSettingsModal() {
-        if (!state.settingsOpen) return "";
-        return `
-          <div class="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-3">
-            <div class="w-full max-w-md rounded-2xl bg-stone-900 border border-stone-700 p-5 space-y-4">
-              <div class="flex items-center justify-between">
-                <h2 class="text-base font-extrabold text-white">Supabase & Cashier Link Setup</h2>
-                <button id="btn-close-settings" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-stone-300">Close</button>
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-stone-300 mb-1">Supabase Project URL</label>
-                <input id="input-sb-url" type="url" value="${state.sbUrl}" class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-xs text-white" />
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-stone-300 mb-1">Supabase Public Anon Key</label>
-                <input id="input-sb-key" type="password" value="${state.sbAnonKey}" class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-xs text-white" />
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-stone-300 mb-1">"Message Cashier Instead" Link</label>
-                <input id="input-messenger-url" type="url" value="${state.messengerUrl}" class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-xs text-white" />
-              </div>
-              ${state.settingsError ? `<p class="text-xs text-rose-400 font-semibold">${state.settingsError}</p>` : ""}
-              <div class="flex gap-2">
-                <button id="btn-save-settings" type="button" class="tap-target flex-1 rounded-xl bg-amber-500 text-stone-950 text-xs font-extrabold">Save & Connect</button>
-              </div>
-            </div>
-          </div>
-        `;
-      }
-
       function bindEvents() {
-        const btnInspector = document.getElementById("btn-mode-inspector");
-        if (btnInspector) btnInspector.onclick = () => { state.viewMode = "inspector"; render(); };
-
-        const btnStaff = document.getElementById("btn-mode-staff");
-        if (btnStaff) btnStaff.onclick = () => { state.viewMode = "staff"; render(); };
-
-        const btnRider = document.getElementById("btn-mode-rider");
-        if (btnRider) btnRider.onclick = () => { state.viewMode = "rider"; render(); };
-
-        const btnJumpDeliver = document.getElementById("btn-jump-deliver");
-        if (btnJumpDeliver) btnJumpDeliver.onclick = () => { state.viewMode = "rider"; render(); };
-
-        const btnJumpCashier = document.getElementById("btn-jump-cashier");
-        if (btnJumpCashier) btnJumpCashier.onclick = () => { state.viewMode = "staff"; render(); };
-
         const btnDismissAlert = document.getElementById("btn-dismiss-rider-alert");
         if (btnDismissAlert) btnDismissAlert.onclick = () => { state.customerRiderAlert = ""; render(); };
 
         const btnGoOrdersClosed = document.getElementById("btn-go-orders-closed");
         if (btnGoOrdersClosed) btnGoOrdersClosed.onclick = () => { state.customerTab = "orders"; render(); };
-
-        const btnSettings = document.getElementById("btn-open-settings");
-        if (btnSettings) btnSettings.onclick = () => { state.settingsError = ""; state.settingsOpen = true; render(); };
-
-        const btnCloseSettings = document.getElementById("btn-close-settings");
-        if (btnCloseSettings) btnCloseSettings.onclick = () => { state.settingsOpen = false; render(); };
-
-        const btnSaveSettings = document.getElementById("btn-save-settings");
-        if (btnSaveSettings) {
-          btnSaveSettings.onclick = async () => {
-            const u = (document.getElementById("input-sb-url")?.value || "").trim();
-            const k = (document.getElementById("input-sb-key")?.value || "").trim();
-            const m = (document.getElementById("input-messenger-url")?.value || "").trim();
-            if (looksLikeServiceRoleKey(k)) {
-              state.settingsError = "Service-role keys are blocked here.";
-              render();
-              return;
-            }
-            state.sbUrl = u || DEFAULT_SB_URL;
-            state.sbAnonKey = k || DEFAULT_SB_KEY;
-            state.messengerUrl = m || DEFAULT_MESSENGER_URL;
-            localStorage.setItem(STORAGE_KEYS.SB_URL, state.sbUrl);
-            localStorage.setItem(STORAGE_KEYS.SB_KEY, state.sbAnonKey);
-            localStorage.setItem(STORAGE_KEYS.MESSENGER_URL, state.messengerUrl);
-            state.settingsOpen = false;
-            await initSupabase(false);
-          };
-        }
 
         const tabMenu = document.getElementById("tab-cust-menu");
         if (tabMenu) tabMenu.onclick = () => { state.customerTab = "menu"; render(); };
