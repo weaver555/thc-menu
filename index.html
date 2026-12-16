@@ -92,7 +92,7 @@
         maribank: {
           method: "maribank", label: "MariBank", available: true,
           account_name: "MASAYUKI LOQUIAS", account_hint: "MariBank (****3321)", qr_url: "maribank-qr.jpg",
-          instructions: "Scan the MariBank InstaPay QR code below, then enter your InstaPay reference number."
+          instructions: "Scan the MariBank InstaPay QR code below, then upload your payment screenshot and reference number."
         }
       };
 
@@ -161,6 +161,15 @@
         try { localStorage.setItem(key, JSON.stringify(value)); } catch (_err) {}
       }
 
+      function escapeHtml(str) {
+        return String(str ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
       function formatPeso(amount) {
         if (amount === null || amount === undefined || Number.isNaN(Number(amount))) {
           return "Pending confirmation";
@@ -180,6 +189,28 @@
         if (key === "gcash") return "GCash";
         if (key === "cash") return "Cash";
         return method || "—";
+      }
+
+      function isElectronicMethod(method) {
+        return ["gcash", "maribank"].includes(String(method || "").toLowerCase());
+      }
+
+      function isOrderPaid(order) {
+        return String(order?.payment_status || "").toLowerCase() === "paid";
+      }
+
+      function resolveProofUrl(order) {
+        if (!order) return "";
+        if (order.payment_proof_url) return order.payment_proof_url;
+        const path = order.payment_proof_path || "";
+        if (!path) return "";
+        if (/^https?:\/\//i.test(path)) return path;
+        if (supabaseClient) {
+          const normalized = path.replace(/^payment-proofs\//i, "");
+          const { data } = supabaseClient.storage.from("payment-proofs").getPublicUrl(normalized);
+          if (data && data.publicUrl) return data.publicUrl;
+        }
+        return "";
       }
 
       function formatLoyverseOrderText(order, items) {
@@ -291,7 +322,7 @@
       const entryPortal = ["cashier", "rider", "manager"].includes(rawPageParam) ? rawPageParam : "customer";
 
       const state = {
-        entryPortal: entryPortal, // 'customer' | 'cashier' | 'rider' | 'manager'
+        entryPortal: entryPortal,
         storeOpen: true,
         closedMessage: "We are closed for now",
         scheduleNote: "We are open at 4pm up 2am and close Saturday.",
@@ -315,7 +346,8 @@
           paymentMethod: "cash",
           paymentReference: "",
           notes: "",
-          proofFile: null
+          proofFile: null,
+          proofPreviewUrl: ""
         },
         submittingOrder: false,
         checkoutError: "",
@@ -375,6 +407,14 @@
             render();
           }, 5000);
         }
+      }
+
+      function clearProofPreview() {
+        if (state.checkoutForm.proofPreviewUrl) {
+          try { URL.revokeObjectURL(state.checkoutForm.proofPreviewUrl); } catch (_e) {}
+        }
+        state.checkoutForm.proofFile = null;
+        state.checkoutForm.proofPreviewUrl = "";
       }
 
       async function initSupabase(silent) {
@@ -971,7 +1011,12 @@
           render();
           return;
         }
-        if (form.paymentMethod !== "cash" && !form.paymentReference.trim()) {
+        if (isElectronicMethod(form.paymentMethod) && !form.proofFile) {
+          state.checkoutError = "Please upload your " + paymentLabel(form.paymentMethod) + " payment screenshot before placing the order.";
+          render();
+          return;
+        }
+        if (isElectronicMethod(form.paymentMethod) && !form.paymentReference.trim()) {
           state.checkoutError = "Please enter your " + paymentLabel(form.paymentMethod) + " reference number.";
           render();
           return;
@@ -995,7 +1040,7 @@
               p_delivery_address: form.orderType === "delivery" ? form.deliveryAddress.trim() : null,
               p_delivery_location: form.orderType === "delivery" ? form.deliveryLocation : null,
               p_notes: form.notes.trim() || null,
-              p_payment_reference: selectedMethod !== "cash" ? form.paymentReference.trim() : null
+              p_payment_reference: isElectronicMethod(selectedMethod) ? form.paymentReference.trim() : null
             };
 
             let orderNumber = "";
@@ -1022,12 +1067,27 @@
               trackingToken = "";
             }
 
-            if (trackingToken && form.proofFile && selectedMethod !== "cash") {
+            let uploadedProofPath = "";
+            let uploadedProofUrl = "";
+            if (form.proofFile && isElectronicMethod(selectedMethod)) {
               const cleanName = (form.proofFile.name || "receipt.jpg").replace(/[^a-zA-Z0-9._-]/g, "_");
-              const objectPath = trackingToken + "/" + Date.now() + "-" + cleanName;
-              const { error: upErr } = await supabaseClient.storage.from("payment-proofs").upload(objectPath, form.proofFile, { upsert: false });
-              if (!upErr) {
-                await supabaseClient.rpc("customer_attach_payment_proof", { p_tracking_token: trackingToken, p_object_path: objectPath });
+              const folderPrefix = trackingToken || ("order-" + orderNumber);
+              const objectPath = folderPrefix + "/" + Date.now() + "-" + cleanName;
+              const { error: upErr } = await supabaseClient.storage
+                .from("payment-proofs")
+                .upload(objectPath, form.proofFile, { contentType: form.proofFile.type || "image/jpeg", upsert: false });
+              if (upErr) {
+                throw new Error("Receipt upload failed: " + upErr.message);
+              }
+              uploadedProofPath = objectPath;
+              const { data: pubData } = supabaseClient.storage.from("payment-proofs").getPublicUrl(objectPath);
+              uploadedProofUrl = pubData?.publicUrl || "";
+
+              if (trackingToken) {
+                await supabaseClient.rpc("customer_attach_payment_proof", {
+                  p_tracking_token: trackingToken,
+                  p_object_path: objectPath
+                });
               }
             }
 
@@ -1038,6 +1098,9 @@
               order_type: form.orderType,
               payment_method: selectedMethod,
               payment_status: selectedMethod === "cash" ? "unpaid" : "pending",
+              payment_reference: isElectronicMethod(selectedMethod) ? form.paymentReference.trim() : "",
+              payment_proof_path: uploadedProofPath,
+              payment_proof_url: uploadedProofUrl,
               food_subtotal: subtotal,
               delivery_fee_estimate: form.orderType === "delivery" ? estFee : 0,
               delivery_fee: form.orderType === "pickup" ? 0 : null,
@@ -1058,8 +1121,8 @@
           state.cart = [];
           state.checkoutOpen = false;
           state.checkoutForm.paymentReference = "";
-          state.checkoutForm.proofFile = null;
           state.checkoutForm.notes = "";
+          clearProofPreview();
           state.customerTab = "orders";
           setToast("Order submitted! Saved to your Orders / Live Map.");
         } catch (err) {
@@ -1160,18 +1223,44 @@
         }
       }
 
+      async function staffMarkPaid(order) {
+        if (!order || !supabaseClient || !state.liveMode) return;
+        const note = (state.rejectNoteDrafts[order.order_number] || "").trim();
+        try {
+          const { error: rpcErr } = await supabaseClient.rpc("staff_mark_order_paid", {
+            p_order_number: String(order.order_number)
+          });
+          if (rpcErr) {
+            const { error: verifyErr } = await supabaseClient.rpc("staff_verify_payment", {
+              p_order_number: String(order.order_number),
+              p_verified: true,
+              p_note: note || null
+            });
+            if (verifyErr) throw verifyErr;
+          }
+          await loadStaffOrders();
+          setToast("Order #" + order.order_number + " marked as PAID!");
+        } catch (err) {
+          setToast("Could not mark as paid: " + err.message);
+        }
+      }
+
       async function staffVerifyPayment(order, approved) {
+        if (approved) {
+          await staffMarkPaid(order);
+          return;
+        }
         const note = (state.rejectNoteDrafts[order.order_number] || "").trim();
         if (supabaseClient && state.liveMode) {
           try {
             const { error } = await supabaseClient.rpc("staff_verify_payment", {
               p_order_number: String(order.order_number),
-              p_verified: approved,
+              p_verified: false,
               p_note: note || null
             });
             if (error) throw error;
             await loadStaffOrders();
-            setToast(approved ? "Electronic payment marked paid." : "Electronic payment marked rejected.");
+            setToast("Electronic payment marked rejected.");
           } catch (err) {
             setToast("Verification failed: " + err.message);
           }
@@ -1183,8 +1272,8 @@
           setToast("Confirm the delivery fee first before advancing delivery status.");
           return;
         }
-        if (nextStatus === "completed" && order.payment_method !== "cash" && order.payment_status !== "paid") {
-          setToast("Verify GCash/MariBank payment before completing the order.");
+        if (nextStatus !== "cancelled" && isElectronicMethod(order.payment_method) && !isOrderPaid(order)) {
+          setToast("Verify the customer's payment screenshot and tap 'Mark Paid' before advancing a GCash/MariBank order.");
           return;
         }
 
@@ -1276,7 +1365,7 @@
           if (state.historyPaymentFilter !== "all" && o.payment_method !== state.historyPaymentFilter) return false;
           const hq = state.historySearch.trim().toLowerCase();
           if (hq) {
-            const hay = [o.order_number, o.customer_name, o.phone, o.payment_reference].filter(Boolean).join(" ").toLowerCase();
+            const hay = [o.order_number, o.customer_name, o.phone, o.payment_reference, o.payment_ref].filter(Boolean).join(" ").toLowerCase();
             if (!hay.includes(hq)) return false;
           }
           return true;
@@ -1296,7 +1385,7 @@
                 </div>
                 <h1 class="text-lg font-extrabold tracking-tight text-white">
                   THE HANGOVER CHEFS
-                  ${!isCustomerPortal ? `<span class="ml-2 text-xs px-2 py-0.5 rounded bg-stone-800 text-amber-300 uppercase">${portalBadgeLabel}</span>` : ""}
+                  ${!isCustomerPortal ? `<span class="ml-2 text-xs px-2 py-0.5 rounded bg-stone-800 text-amber-300 uppercase">${escapeHtml(portalBadgeLabel)}</span>` : ""}
                 </h1>
               </div>
 
@@ -1327,7 +1416,7 @@
           ${state.toastMessage ? `
             <div class="max-w-3xl mx-auto px-4 pt-3">
               <div class="rounded-xl bg-amber-500 text-stone-950 font-semibold text-sm px-4 py-2.5 shadow">
-                ${state.toastMessage}
+                ${escapeHtml(state.toastMessage)}
               </div>
             </div>
           ` : ""}
@@ -1384,15 +1473,15 @@
               </div>
               <div>
                 <label class="block text-xs font-bold text-stone-300 mb-1">Email</label>
-                <input id="input-staff-email" type="email" required value="${state.staffEmail}" placeholder="staff@thc.local"
+                <input id="input-staff-email" type="email" required value="${escapeHtml(state.staffEmail)}" placeholder="staff@thc.local"
                   class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
               </div>
               <div>
                 <label class="block text-xs font-bold text-stone-300 mb-1">Password</label>
-                <input id="input-staff-password" type="password" required value="${state.staffPassword}" placeholder="••••••••"
+                <input id="input-staff-password" type="password" required value="${escapeHtml(state.staffPassword)}" placeholder="••••••••"
                   class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
               </div>
-              ${state.staffAuthError ? `<p class="text-xs text-rose-400 font-semibold">${state.staffAuthError}</p>` : ""}
+              ${state.staffAuthError ? `<p class="text-xs text-rose-400 font-semibold">${escapeHtml(state.staffAuthError)}</p>` : ""}
               <button type="submit" ${state.staffLoading ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-sm">
                 ${state.staffLoading ? "Signing in..." : "Sign In"}
               </button>
@@ -1461,17 +1550,17 @@
           <div class="space-y-4">
             <div class="rounded-2xl bg-stone-900 border border-purple-500/40 p-4 space-y-2.5">
               <div class="flex items-center justify-between">
-                <span class="text-xs font-extrabold text-purple-300 uppercase tracking-wide">👑 Manager Live Inspection (${state.staffSession.user.email})</span>
+                <span class="text-xs font-extrabold text-purple-300 uppercase tracking-wide">👑 Manager Live Inspection (${escapeHtml(state.staffSession.user.email)})</span>
                 <span class="text-[11px] text-emerald-400 font-bold">● Live Sync</span>
               </div>
               <div class="grid grid-cols-2 gap-2 text-xs">
                 <div class="rounded-xl bg-stone-950 border border-stone-800 p-2.5">
                   <div class="text-stone-400 text-[11px]">Cashier 1 (First Login)</div>
-                  <div class="font-bold text-amber-300 truncate">${c1 ? c1.email : "Offline"}</div>
+                  <div class="font-bold text-amber-300 truncate">${c1 ? escapeHtml(c1.email) : "Offline"}</div>
                 </div>
                 <div class="rounded-xl bg-stone-950 border border-stone-800 p-2.5">
                   <div class="text-stone-400 text-[11px]">Cashier 2 (Second Login)</div>
-                  <div class="font-bold text-amber-300 truncate">${c2 ? c2.email : "Offline"}</div>
+                  <div class="font-bold text-amber-300 truncate">${c2 ? escapeHtml(c2.email) : "Offline"}</div>
                 </div>
               </div>
             </div>
@@ -1508,11 +1597,11 @@
                   ${readyAndOnWayOrders.map((ord) => `
                     <div class="rounded-xl bg-stone-950 border border-stone-800 p-3 text-xs space-y-1">
                       <div class="flex justify-between font-extrabold">
-                        <span class="text-white">#${ord.order_number} • ${ord.customer_name} (${ord.delivery_location || "Pickup"})</span>
-                        <span class="text-sky-300 uppercase">${ord.rider_status || ord.status}</span>
+                        <span class="text-white">#${escapeHtml(ord.order_number)} • ${escapeHtml(ord.customer_name)} (${escapeHtml(ord.delivery_location || "Pickup")})</span>
+                        <span class="text-sky-300 uppercase">${escapeHtml(ord.rider_status || ord.status)}</span>
                       </div>
                       <div class="text-stone-400">
-                        Rider: <strong class="text-amber-300">${ord.rider_email || "Waiting for rider"}</strong>
+                        Rider: <strong class="text-amber-300">${escapeHtml(ord.rider_email || "Waiting for rider")}</strong>
                         ${ord.rider_updated_at ? " • GPS ping " + new Date(ord.rider_updated_at).toLocaleTimeString() : ""}
                       </div>
                     </div>
@@ -1530,10 +1619,10 @@
                   ${cashierPendingOrders.map((ord) => `
                     <div class="rounded-xl bg-stone-950 border border-stone-800 p-3 text-xs flex justify-between items-center gap-2">
                       <div>
-                        <div class="font-extrabold text-white">#${ord.order_number} • ${ord.customer_name} (${ord.order_type.toUpperCase()})</div>
-                        <div class="text-stone-400">${(ord.items || []).map((i) => i.quantity + "x " + i.product_name).join(", ")}</div>
+                        <div class="font-extrabold text-white">#${escapeHtml(ord.order_number)} • ${escapeHtml(ord.customer_name)} (${escapeHtml(String(ord.order_type || "").toUpperCase())})</div>
+                        <div class="text-stone-400">${escapeHtml((ord.items || []).map((i) => i.quantity + "x " + i.product_name).join(", "))}</div>
                       </div>
-                      <span class="px-2.5 py-1 rounded-full text-[11px] font-bold border ${statusBadgeClass(ord.status)}">${ord.status}</span>
+                      <span class="px-2.5 py-1 rounded-full text-[11px] font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(ord.status)}</span>
                     </div>
                   `).join("")}
                 </div>
@@ -1570,19 +1659,19 @@
                 <h2 class="text-base font-extrabold text-white">Track Order & Live Rider</h2>
                 <p class="text-xs text-stone-400">Enter your tracking token or order number to see if your food is ready and watch your rider incoming.</p>
                 <div class="flex gap-2">
-                  <input id="input-lookup-token" type="text" value="${state.lookupTokenInput}" placeholder="Tracking token or order #"
+                  <input id="input-lookup-token" type="text" value="${escapeHtml(state.lookupTokenInput)}" placeholder="Tracking token or order #"
                     class="tap-target flex-1 rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white focus:outline-none focus:border-amber-400" />
                   <button id="btn-lookup-order" class="tap-target px-4 rounded-xl bg-amber-500 text-stone-950 font-bold text-sm">
                     Track
                   </button>
                 </div>
                 ${state.trackingLoading ? `<p class="text-xs text-amber-300">Checking order status...</p>` : ""}
-                ${state.trackingMessage ? `<p class="text-xs text-rose-300">${state.trackingMessage}</p>` : ""}
+                ${state.trackingMessage ? `<p class="text-xs text-rose-300">${escapeHtml(state.trackingMessage)}</p>` : ""}
               </section>
 
               ${state.customerRiderAlert ? `
                 <div class="rounded-2xl bg-sky-950/90 border border-sky-400/60 p-3.5 text-sm font-bold text-sky-100 flex items-center justify-between gap-2">
-                  <span>${state.customerRiderAlert}</span>
+                  <span>${escapeHtml(state.customerRiderAlert)}</span>
                   <button id="btn-dismiss-rider-alert" class="text-xs underline text-sky-300 shrink-0">Dismiss</button>
                 </div>
               ` : ""}
@@ -1591,7 +1680,7 @@
                 <section class="rounded-2xl bg-stone-900/90 border border-amber-500/30 p-4 space-y-3">
                   <div class="flex items-center justify-between gap-2">
                     <div>
-                      <div class="text-xs text-stone-400">Order #${activeTracked.order_number}</div>
+                      <div class="text-xs text-stone-400">Order #${escapeHtml(activeTracked.order_number)}</div>
                       <h3 class="text-base font-extrabold text-white">
                         ${grabStep === 5
                           ? "Delivered"
@@ -1605,7 +1694,7 @@
                       </h3>
                     </div>
                     <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(activeTracked.status)}">
-                      ${activeTracked.status}
+                      ${escapeHtml(activeTracked.status)}
                     </span>
                   </div>
 
@@ -1643,8 +1732,8 @@
                   ` : ""}
 
                   <div class="grid grid-cols-2 gap-2 text-xs bg-stone-950/80 p-3 rounded-xl border border-stone-800">
-                    <div><span class="text-stone-400">Type:</span> <strong class="uppercase text-white">${activeTracked.order_type || "—"}</strong></div>
-                    <div><span class="text-stone-400">Payment:</span> <strong class="text-white">${paymentLabel(activeTracked.payment_method)} (${activeTracked.payment_status || "pending"})</strong></div>
+                    <div><span class="text-stone-400">Type:</span> <strong class="uppercase text-white">${escapeHtml(activeTracked.order_type || "—")}</strong></div>
+                    <div><span class="text-stone-400">Payment:</span> <strong class="text-white">${escapeHtml(paymentLabel(activeTracked.payment_method))} (${escapeHtml(activeTracked.payment_status || "pending")})</strong></div>
                     <div>
                       <span class="text-stone-400">Delivery Fee:</span>
                       <strong class="text-white">${activeTracked.delivery_fee_confirmed ? formatPeso(activeTracked.delivery_fee) : "Est. " + formatPeso(activeTracked.delivery_fee_estimate) + " (Unconfirmed)"}</strong>
@@ -1666,11 +1755,11 @@
                     ${state.customerOrders.map((ord) => `
                       <div class="rounded-xl bg-stone-950 border border-stone-800 p-3 flex items-center justify-between gap-3">
                         <div class="min-w-0">
-                          <div class="font-bold text-sm text-white">#${ord.order_number} • <span class="text-amber-300">${paymentLabel(ord.payment_method)}</span></div>
-                          <div class="text-xs text-stone-400 truncate">${ord.summary || "THC Burger Project PH order"}</div>
+                          <div class="font-bold text-sm text-white">#${escapeHtml(ord.order_number)} • <span class="text-amber-300">${escapeHtml(paymentLabel(ord.payment_method))}</span></div>
+                          <div class="text-xs text-stone-400 truncate">${escapeHtml(ord.summary || "THC Burger Project PH order")}</div>
                           <div class="text-[11px] text-stone-500">${new Date(ord.created_at).toLocaleString()}</div>
                         </div>
-                        <button data-select-token="${ord.tracking_token || ord.order_number}" class="btn-select-history tap-target px-3 rounded-lg bg-stone-800 hover:bg-stone-700 text-amber-300 text-xs font-bold shrink-0">
+                        <button data-select-token="${escapeHtml(ord.tracking_token || ord.order_number)}" class="btn-select-history tap-target px-3 rounded-lg bg-stone-800 hover:bg-stone-700 text-amber-300 text-xs font-bold shrink-0">
                           Track / View
                         </button>
                       </div>
@@ -1688,13 +1777,13 @@
               <div class="inline-block px-3 py-1 rounded-full bg-rose-950 text-rose-300 border border-rose-800/60 text-xs font-extrabold uppercase tracking-wider">
                 Store Closed
               </div>
-              <h2 class="text-2xl font-extrabold text-white">${state.closedMessage || "We are closed for now"}</h2>
-              <p class="text-sm text-amber-300 font-semibold">${state.scheduleNote || "We are open at 4pm up 2am and close Saturday."}</p>
+              <h2 class="text-2xl font-extrabold text-white">${escapeHtml(state.closedMessage || "We are closed for now")}</h2>
+              <p class="text-sm text-amber-300 font-semibold">${escapeHtml(state.scheduleNote || "We are open at 4pm up 2am and close Saturday.")}</p>
               <div class="pt-2 flex flex-wrap justify-center gap-2">
                 <button id="btn-go-orders-closed" class="tap-target px-4 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 text-xs font-bold">
                   Check Existing Order
                 </button>
-                <a href="${state.messengerUrl || DEFAULT_MESSENGER_URL}" target="_blank" rel="noopener noreferrer"
+                <a href="${escapeHtml(state.messengerUrl || DEFAULT_MESSENGER_URL)}" target="_blank" rel="noopener noreferrer"
                   class="tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-extrabold flex items-center">
                   Message Cashier
                 </a>
@@ -1706,9 +1795,9 @@
         return `
           <div class="space-y-4">
             <div class="flex flex-col sm:flex-row gap-2">
-              <input id="input-menu-search" type="search" value="${state.searchQuery}" placeholder="Search burgers, wings, silog, ricemeal, wombo..."
+              <input id="input-menu-search" type="search" value="${escapeHtml(state.searchQuery)}" placeholder="Search burgers, wings, silog, ricemeal, wombo..."
                 class="tap-target flex-1 rounded-xl bg-stone-900 border border-stone-700 px-3.5 text-sm text-white placeholder-stone-500 focus:outline-none focus:border-amber-400" />
-              <a href="${state.messengerUrl || DEFAULT_MESSENGER_URL}" target="_blank" rel="noopener noreferrer"
+              <a href="${escapeHtml(state.messengerUrl || DEFAULT_MESSENGER_URL)}" target="_blank" rel="noopener noreferrer"
                 class="tap-target px-4 rounded-xl bg-stone-800 hover:bg-stone-700 border border-amber-500/40 text-amber-300 font-bold text-sm flex items-center justify-center shrink-0">
                 Message Cashier Instead
               </a>
@@ -1716,12 +1805,12 @@
 
             <div class="flex gap-2 overflow-x-auto pb-1">
               ${CATEGORIES.map((cat) => `
-                <button data-cat="${cat}" class="btn-category tap-target px-3.5 rounded-full text-xs font-bold whitespace-nowrap border ${
+                <button data-cat="${escapeHtml(cat)}" class="btn-category tap-target px-3.5 rounded-full text-xs font-bold whitespace-nowrap border ${
                   state.selectedCategory === cat
                     ? "bg-amber-500 text-stone-950 border-amber-400"
                     : "bg-stone-900 text-stone-300 border-stone-800"
                 }">
-                  ${cat}
+                  ${escapeHtml(cat)}
                 </button>
               `).join("")}
             </div>
@@ -1740,14 +1829,14 @@
                     <div class="rounded-2xl bg-stone-900/95 border ${item.available ? "border-stone-800" : "border-stone-800/50 opacity-60"} p-4 flex flex-col justify-between gap-3">
                       <div>
                         <div class="flex items-start justify-between gap-2">
-                          <span class="text-[11px] font-bold uppercase tracking-wide text-amber-400">${item.category}</span>
+                          <span class="text-[11px] font-bold uppercase tracking-wide text-amber-400">${escapeHtml(item.category)}</span>
                           ${item.available
                             ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-800/60 font-semibold">Available</span>`
                             : `<span class="text-[11px] px-2 py-0.5 rounded-full bg-rose-950 text-rose-300 border border-rose-800/60 font-semibold">Sold Out</span>`
                           }
                         </div>
-                        <h3 class="text-base font-extrabold text-white mt-1">${item.name}</h3>
-                        <p class="text-xs text-stone-400 mt-0.5">${item.desc || ""}</p>
+                        <h3 class="text-base font-extrabold text-white mt-1">${escapeHtml(item.name)}</h3>
+                        <p class="text-xs text-stone-400 mt-0.5">${escapeHtml(item.desc || "")}</p>
                         ${item.requires_flavor ? `
                           <p class="text-[11px] text-amber-300/90 mt-1.5 font-medium">
                             Pick ${item.flavor_count > 1 ? "up to " + item.flavor_count + " flavors" : "1 flavor"}
@@ -1759,11 +1848,11 @@
                         <span class="text-base font-extrabold text-amber-400">${formatPeso(item.price)}</span>
                         ${item.available ? (
                           item.requires_flavor ? `
-                            <button data-sku="${item.sku}" class="btn-pick-flavor tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-xs">
+                            <button data-sku="${escapeHtml(item.sku)}" class="btn-pick-flavor tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-xs">
                               Choose Flavor ${inCartQty > 0 ? "(" + inCartQty + ")" : ""}
                             </button>
                           ` : `
-                            <button data-sku="${item.sku}" class="btn-add-simple tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-xs">
+                            <button data-sku="${escapeHtml(item.sku)}" class="btn-add-simple tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-xs">
                               Add to Cart ${inCartQty > 0 ? "(" + inCartQty + ")" : ""}
                             </button>
                           `
@@ -1788,8 +1877,8 @@
         return `
           <div class="space-y-4">
             <div class="rounded-2xl bg-stone-900 border border-sky-500/40 p-3.5 text-xs space-y-0.5">
-              <div class="font-extrabold text-sky-300 uppercase">🛵 Active Rider Mode (${state.staffSession.user.email})</div>
-              <div class="text-stone-300">${state.riderGpsStatus}</div>
+              <div class="font-extrabold text-sky-300 uppercase">🛵 Active Rider Mode (${escapeHtml(state.staffSession.user.email)})</div>
+              <div class="text-stone-300">${escapeHtml(state.riderGpsStatus)}</div>
             </div>
 
             <div class="grid grid-cols-2 gap-2">
@@ -1823,9 +1912,9 @@
                       <div class="rounded-2xl bg-stone-900/95 border border-sky-500/30 p-4 space-y-3">
                         <div class="flex items-start justify-between gap-2">
                           <div>
-                            <div class="text-base font-extrabold text-white">#${ord.order_number} • ${ord.customer_name}</div>
-                            <a href="tel:${ord.phone}" class="text-xs font-bold text-sky-300 underline">${ord.phone}</a>
-                            <div class="text-xs text-amber-300 font-semibold mt-1">${ord.delivery_location || ""} — ${ord.delivery_address || ""}</div>
+                            <div class="text-base font-extrabold text-white">#${escapeHtml(ord.order_number)} • ${escapeHtml(ord.customer_name)}</div>
+                            <a href="tel:${escapeHtml(ord.phone)}" class="text-xs font-bold text-sky-300 underline">${escapeHtml(ord.phone)}</a>
+                            <div class="text-xs text-amber-300 font-semibold mt-1">${escapeHtml(ord.delivery_location || "")} — ${escapeHtml(ord.delivery_address || "")}</div>
                           </div>
                           <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">
                             ${rStat === "on_the_way" ? "ON THE WAY" : rStat === "received" ? "RECEIVED" : "FOOD READY"}
@@ -1834,11 +1923,11 @@
 
                         <div class="bg-stone-950 rounded-xl p-3 border border-stone-800 text-xs space-y-1">
                           ${(ord.items || []).map((it) => `
-                            <div class="text-stone-200">${it.quantity}x ${it.product_name}${it.flavor ? " (" + it.flavor + ")" : ""}</div>
+                            <div class="text-stone-200">${escapeHtml(it.quantity)}x ${escapeHtml(it.product_name)}${it.flavor ? " (" + escapeHtml(it.flavor) + ")" : ""}</div>
                           `).join("")}
                           <div class="pt-1.5 mt-1.5 border-t border-stone-800 flex justify-between font-extrabold">
                             <span class="${isCashDue ? "text-amber-300" : "text-emerald-300"}">
-                              ${isCashDue ? "COLLECT CASH (COD):" : "ALREADY PAID (" + paymentLabel(ord.payment_method) + "):"}
+                              ${isCashDue ? "COLLECT CASH (COD):" : "ALREADY PAID (" + escapeHtml(paymentLabel(ord.payment_method)) + "):"}
                             </span>
                             <span class="text-white text-sm">${formatPeso(totalCollect)}</span>
                           </div>
@@ -1847,7 +1936,7 @@
                         <div class="grid grid-cols-3 gap-2 pt-1">
                           <button
                             type="button"
-                            data-rider-order="${ord.order_number}"
+                            data-rider-order="${escapeHtml(ord.order_number)}"
                             data-rider-next="received"
                             ${rStat === "received" || rStat === "on_the_way" ? "disabled" : ""}
                             class="btn-rider-step tap-target rounded-xl text-xs font-extrabold ${
@@ -1860,7 +1949,7 @@
 
                           <button
                             type="button"
-                            data-rider-order="${ord.order_number}"
+                            data-rider-order="${escapeHtml(ord.order_number)}"
                             data-rider-next="on_the_way"
                             ${rStat === "on_the_way" ? "disabled" : ""}
                             class="btn-rider-step tap-target rounded-xl text-xs font-extrabold ${
@@ -1873,7 +1962,7 @@
 
                           <button
                             type="button"
-                            data-rider-order="${ord.order_number}"
+                            data-rider-order="${escapeHtml(ord.order_number)}"
                             data-rider-next="done"
                             class="btn-rider-step tap-target rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold">
                             3. Done
@@ -1895,8 +1984,8 @@
             <div class="flex flex-wrap items-center justify-between gap-2 bg-stone-900 border border-amber-500/30 rounded-2xl p-3.5">
               <div class="text-xs">
                 <span class="text-stone-400">Active Station:</span>
-                <strong class="text-amber-300 uppercase">CASHIER ${state.cashierSlotNumber || 1}</strong>
-                <span class="text-stone-300 ml-1">(${state.staffSession.user.email})</span>
+                <strong class="text-amber-300 uppercase">CASHIER ${escapeHtml(state.cashierSlotNumber || 1)}</strong>
+                <span class="text-stone-300 ml-1">(${escapeHtml(state.staffSession.user.email)})</span>
               </div>
               <span class="text-[11px] text-emerald-400 font-bold">● Live Queue</span>
             </div>
@@ -1944,25 +2033,28 @@
               const feeVal = state.feeDrafts[ord.order_number] !== undefined
                 ? state.feeDrafts[ord.order_number]
                 : (ord.delivery_fee !== null && ord.delivery_fee !== undefined ? ord.delivery_fee : (ord.delivery_fee_estimate ?? ""));
-              const isElectronic = ord.payment_method === "gcash" || ord.payment_method === "maribank";
+              const isElectronic = isElectronicMethod(ord.payment_method);
+              const paid = isOrderPaid(ord);
+              const refCode = ord.payment_reference || ord.payment_ref || "";
+              const proofUrl = resolveProofUrl(ord);
               const loyverseText = encodeURIComponent(formatLoyverseOrderText(ord, ord.items || []));
 
               return `
                 <div class="rounded-2xl bg-stone-900/95 border border-stone-800 p-4 space-y-3">
                   <div class="flex flex-wrap items-start justify-between gap-2">
                     <div>
-                      <div class="text-base font-extrabold text-white">#${ord.order_number} • ${ord.customer_name}</div>
-                      <div class="text-xs text-stone-400">${ord.phone} • <span class="uppercase font-bold text-amber-300">${ord.order_type}</span>${ord.delivery_location ? " (" + ord.delivery_location + ")" : ""}</div>
-                      ${ord.delivery_address ? `<div class="text-xs text-stone-300 mt-0.5">${ord.delivery_address}</div>` : ""}
-                      ${ord.rider_status && ord.rider_status !== "unassigned" ? `<div class="text-[11px] text-sky-300 font-bold mt-0.5">🛵 Rider: ${ord.rider_status.toUpperCase()}</div>` : ""}
+                      <div class="text-base font-extrabold text-white">#${escapeHtml(ord.order_number)} • ${escapeHtml(ord.customer_name)}</div>
+                      <div class="text-xs text-stone-400">${escapeHtml(ord.phone)} • <span class="uppercase font-bold text-amber-300">${escapeHtml(ord.order_type)}</span>${ord.delivery_location ? " (" + escapeHtml(ord.delivery_location) + ")" : ""}</div>
+                      ${ord.delivery_address ? `<div class="text-xs text-stone-300 mt-0.5">${escapeHtml(ord.delivery_address)}</div>` : ""}
+                      ${ord.rider_status && ord.rider_status !== "unassigned" ? `<div class="text-[11px] text-sky-300 font-bold mt-0.5">🛵 Rider: ${escapeHtml(String(ord.rider_status).toUpperCase())}</div>` : ""}
                     </div>
-                    <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${ord.status}</span>
+                    <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(ord.status)}</span>
                   </div>
 
                   <div class="bg-stone-950/80 rounded-xl p-3 border border-stone-800/80 space-y-1 text-xs">
                     ${(ord.items || []).map((it) => `
                       <div class="flex justify-between text-stone-200">
-                        <span>${it.quantity}x ${it.product_name}${it.flavor ? " (" + it.flavor + ")" : ""}</span>
+                        <span>${escapeHtml(it.quantity)}x ${escapeHtml(it.product_name)}${it.flavor ? " (" + escapeHtml(it.flavor) + ")" : ""}</span>
                         <span>${formatPeso(it.subtotal || (it.unit_price || 0) * (it.quantity || 1))}</span>
                       </div>
                     `).join("")}
@@ -1982,23 +2074,58 @@
                     </div>
                   </div>
 
-                  <div class="rounded-xl bg-stone-950/60 border border-stone-800 p-3 text-xs space-y-2">
+                  <div class="rounded-xl bg-stone-950/90 border ${paid ? "border-emerald-500/40" : "border-amber-500/40"} p-3 text-xs space-y-2.5">
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        Method: <strong class="text-amber-300">${paymentLabel(ord.payment_method)}</strong> • Status: <strong class="text-white">${ord.payment_status || "pending"}</strong>
-                        ${ord.payment_reference ? `<span class="ml-2 text-stone-300">Ref: <code>${ord.payment_reference}</code></span>` : ""}
+                      <div class="min-w-0">
+                        <span class="text-stone-400">Method:</span>
+                        <strong class="text-amber-300">${escapeHtml(paymentLabel(ord.payment_method))}</strong>
+                        <span class="mx-1.5 text-stone-600">•</span>
+                        <span class="font-bold ${paid ? "text-emerald-400" : "text-amber-400"}">
+                          ${paid ? "PAID" : "UNPAID"}
+                        </span>
+                        ${refCode ? `<div class="text-[11px] text-stone-300 mt-0.5">Ref: <code class="text-amber-200">${escapeHtml(refCode)}</code></div>` : ""}
                       </div>
-                      ${ord.payment_proof_path ? `<span class="text-emerald-300 font-semibold">Proof: ${ord.payment_proof_path}</span>` : ""}
-                    </div>
-                    ${isElectronic && ord.payment_status === "pending" ? `
-                      <div class="flex flex-col sm:flex-row gap-2 pt-1">
-                        <input data-ref-note="${ord.order_number}" type="text" value="${state.rejectNoteDrafts[ord.order_number] || ""}" placeholder="Optional verification note..."
-                          class="input-verify-note tap-target flex-1 rounded-lg bg-stone-900 border border-stone-700 px-3 text-xs text-white" />
-                        <button data-verify-order="${ord.order_number}" data-approve="true" class="btn-verify-pay tap-target px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs">
-                          Approve Payment
+                      ${!paid ? `
+                        <button type="button" data-mark-paid-order="${escapeHtml(ord.order_number)}"
+                          class="btn-mark-paid tap-target px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-stone-950 font-extrabold text-xs shrink-0">
+                          ✓ Mark Paid
                         </button>
-                        <button data-verify-order="${ord.order_number}" data-approve="false" class="btn-verify-pay tap-target px-3.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-bold text-xs">
-                          Reject
+                      ` : `
+                        <span class="px-2.5 py-1 rounded-md bg-emerald-500/20 text-emerald-300 text-[11px] font-bold shrink-0">
+                          Verified Paid
+                        </span>
+                      `}
+                    </div>
+
+                    ${proofUrl ? `
+                      <div class="pt-2 border-t border-stone-800 space-y-1.5">
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="text-[11px] font-semibold text-stone-400">Payment Screenshot Proof:</span>
+                          <a href="${escapeHtml(proofUrl)}" target="_blank" rel="noopener noreferrer"
+                            class="text-[11px] font-bold text-amber-400 underline">
+                            Open Full Image ↗
+                          </a>
+                        </div>
+                        <a href="${escapeHtml(proofUrl)}" target="_blank" rel="noopener noreferrer" class="block">
+                          <img src="${escapeHtml(proofUrl)}" alt="Payment proof for order #${escapeHtml(ord.order_number)}"
+                            class="w-full max-h-52 rounded-lg bg-black border border-stone-800 object-contain" />
+                        </a>
+                      </div>
+                    ` : (ord.payment_proof_path ? `
+                      <div class="text-[11px] text-emerald-300 font-semibold">Proof file: ${escapeHtml(ord.payment_proof_path)}</div>
+                    ` : (isElectronic ? `
+                      <div class="text-[11px] text-rose-400 font-semibold">
+                        No payment screenshot attached. Verify receipt before marking Paid.
+                      </div>
+                    ` : ""))}
+
+                    ${isElectronic && !paid ? `
+                      <div class="flex flex-col sm:flex-row gap-2 pt-1 border-t border-stone-800/80">
+                        <input data-ref-note="${escapeHtml(ord.order_number)}" type="text" value="${escapeHtml(state.rejectNoteDrafts[ord.order_number] || "")}" placeholder="Optional note if rejecting..."
+                          class="input-verify-note tap-target flex-1 rounded-lg bg-stone-900 border border-stone-700 px-3 text-xs text-white" />
+                        <button type="button" data-verify-order="${escapeHtml(ord.order_number)}" data-approve="false"
+                          class="btn-verify-pay tap-target px-3.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-bold text-xs">
+                          Reject Receipt
                         </button>
                       </div>
                     ` : ""}
@@ -2007,7 +2134,7 @@
                   ${isDelivery ? `
                     <div class="flex flex-wrap items-center gap-2 text-xs">
                       <label class="text-stone-300 font-semibold">Confirm / Override Delivery Fee (₱):</label>
-                      <input data-fee-order="${ord.order_number}" type="number" min="0" step="1" value="${feeVal}"
+                      <input data-fee-order="${escapeHtml(ord.order_number)}" type="number" min="0" step="1" value="${escapeHtml(feeVal)}"
                         class="input-fee-draft tap-target w-28 rounded-lg bg-stone-950 border border-stone-700 px-3 text-sm text-white" />
                     </div>
                   ` : ""}
@@ -2018,23 +2145,23 @@
                       Copy for Loyverse
                     </button>
                     ${isPending ? `
-                      <button data-decide-order="${ord.order_number}" data-accept="true" class="btn-decide tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-xs">
+                      <button data-decide-order="${escapeHtml(ord.order_number)}" data-accept="true" class="btn-decide tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-xs">
                         Confirm Order ${isDelivery ? "& Fee" : ""}
                       </button>
-                      <button data-decide-order="${ord.order_number}" data-accept="false" class="btn-decide tap-target px-4 rounded-xl bg-rose-900 hover:bg-rose-800 text-rose-100 font-bold text-xs">
+                      <button data-decide-order="${escapeHtml(ord.order_number)}" data-accept="false" class="btn-decide tap-target px-4 rounded-xl bg-rose-900 hover:bg-rose-800 text-rose-100 font-bold text-xs">
                         Reject Order
                       </button>
                     ` : `
-                      <button data-status-order="${ord.order_number}" data-next-status="preparing" class="btn-advance tap-target px-3.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-white font-bold text-xs">
+                      <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="preparing" class="btn-advance tap-target px-3.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-white font-bold text-xs">
                         Preparing
                       </button>
-                      <button data-status-order="${ord.order_number}" data-next-status="ready" class="btn-advance tap-target px-3.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-stone-950 font-extrabold text-xs">
+                      <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="ready" class="btn-advance tap-target px-3.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-stone-950 font-extrabold text-xs">
                         Ready ${isDelivery ? "→ Rider" : ""}
                       </button>
-                      <button data-status-order="${ord.order_number}" data-next-status="completed" class="btn-advance tap-target px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs">
+                      <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="completed" class="btn-advance tap-target px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs">
                         Mark Completed
                       </button>
-                      <button data-status-order="${ord.order_number}" data-next-status="cancelled" class="btn-advance tap-target px-3.5 rounded-xl bg-rose-950 hover:bg-rose-900 text-rose-300 border border-rose-800/60 font-bold text-xs">
+                      <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="cancelled" class="btn-advance tap-target px-3.5 rounded-xl bg-rose-950 hover:bg-rose-900 text-rose-300 border border-rose-800/60 font-bold text-xs">
                         Cancel
                       </button>
                     `}
@@ -2050,7 +2177,7 @@
         return `
           <div class="space-y-3">
             <div class="rounded-2xl bg-stone-900 border border-stone-800 p-3.5 space-y-2.5">
-              <input id="input-history-search" type="search" value="${state.historySearch}" placeholder="Search history by order #, name, phone, or ref..."
+              <input id="input-history-search" type="search" value="${escapeHtml(state.historySearch)}" placeholder="Search history by order #, name, phone, or ref..."
                 class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
               <div class="grid grid-cols-2 gap-2">
                 <select id="select-history-payment" class="tap-target rounded-xl bg-stone-950 border border-stone-700 px-3 text-xs text-white font-semibold">
@@ -2073,29 +2200,32 @@
               </div>
             ` : `
               <div class="space-y-2.5">
-                ${orders.map((ord) => `
-                  <div class="rounded-2xl bg-stone-900/90 border border-stone-800 p-4 space-y-2">
-                    <div class="flex items-center justify-between gap-2">
-                      <div>
-                        <span class="font-extrabold text-sm text-white">#${ord.order_number}</span>
-                        <span class="text-xs text-stone-300 ml-2">${ord.customer_name} (${ord.phone})</span>
+                ${orders.map((ord) => {
+                  const refCode = ord.payment_reference || ord.payment_ref || "";
+                  return `
+                    <div class="rounded-2xl bg-stone-900/90 border border-stone-800 p-4 space-y-2">
+                      <div class="flex items-center justify-between gap-2">
+                        <div>
+                          <span class="font-extrabold text-sm text-white">#${escapeHtml(ord.order_number)}</span>
+                          <span class="text-xs text-stone-300 ml-2">${escapeHtml(ord.customer_name)} (${escapeHtml(ord.phone)})</span>
+                        </div>
+                        <span class="px-2.5 py-0.5 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(ord.status)}</span>
                       </div>
-                      <span class="px-2.5 py-0.5 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${ord.status}</span>
-                    </div>
-                    <div class="text-xs text-stone-400">
-                      ${(ord.items || []).map((i) => i.quantity + "x " + i.product_name + (i.flavor ? " [" + i.flavor + "]" : "")).join(", ")}
-                    </div>
-                    <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-stone-800 text-xs">
-                      <div>
-                        Payment: <strong class="text-amber-300">${paymentLabel(ord.payment_method)}</strong> (${ord.payment_status || "—"})
-                        ${ord.payment_reference ? ` • Ref: <code>${ord.payment_reference}</code>` : ""}
+                      <div class="text-xs text-stone-400">
+                        ${escapeHtml((ord.items || []).map((i) => i.quantity + "x " + i.product_name + (i.flavor ? " [" + i.flavor + "]" : "")).join(", "))}
                       </div>
-                      <div class="font-extrabold text-white">
-                        Total: ${ord.final_total !== null && ord.final_total !== undefined ? formatPeso(ord.final_total) : formatPeso(ord.food_subtotal ?? ord.total_amount)}
+                      <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-stone-800 text-xs">
+                        <div>
+                          Payment: <strong class="text-amber-300">${escapeHtml(paymentLabel(ord.payment_method))}</strong> (${escapeHtml(ord.payment_status || "—")})
+                          ${refCode ? ` • Ref: <code>${escapeHtml(refCode)}</code>` : ""}
+                        </div>
+                        <div class="font-extrabold text-white">
+                          Total: ${ord.final_total !== null && ord.final_total !== undefined ? formatPeso(ord.final_total) : formatPeso(ord.food_subtotal ?? ord.total_amount)}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                `).join("")}
+                  `;
+                }).join("")}
               </div>
             `}
           </div>
@@ -2110,7 +2240,7 @@
               <div>
                 <div class="text-xs uppercase tracking-wider font-extrabold text-amber-400">Store Open / Close Status</div>
                 <div class="text-sm font-bold text-white mt-0.5">${state.storeOpen ? "Store is currently OPEN" : "Store is currently CLOSED"}</div>
-                <div class="text-xs text-stone-400">${state.scheduleNote}</div>
+                <div class="text-xs text-stone-400">${escapeHtml(state.scheduleNote)}</div>
               </div>
               <button id="btn-toggle-store-open" data-next-open="${!state.storeOpen}" class="tap-target px-4 rounded-xl text-xs font-extrabold ${
                 state.storeOpen ? "bg-rose-700 hover:bg-rose-600 text-white" : "bg-emerald-600 hover:bg-emerald-500 text-white"
@@ -2126,10 +2256,10 @@
                 ${methodsList.map((pm) => `
                   <div class="py-2.5 flex items-center justify-between gap-3">
                     <div>
-                      <div class="text-sm font-bold text-white">${pm.label}</div>
-                      <div class="text-xs text-stone-400">${pm.account_hint || (pm.method === "cash" ? "Cash on pickup / delivery" : "E-wallet / InstaPay")}</div>
+                      <div class="text-sm font-bold text-white">${escapeHtml(pm.label)}</div>
+                      <div class="text-xs text-stone-400">${escapeHtml(pm.account_hint || (pm.method === "cash" ? "Cash on pickup / delivery" : "E-wallet / InstaPay"))}</div>
                     </div>
-                    <button data-pm-method="${pm.method}" data-next-avail="${!pm.available}" class="btn-toggle-pm tap-target px-3.5 rounded-xl text-xs font-extrabold ${
+                    <button data-pm-method="${escapeHtml(pm.method)}" data-next-avail="${!pm.available}" class="btn-toggle-pm tap-target px-3.5 rounded-xl text-xs font-extrabold ${
                       pm.available ? "bg-emerald-700 text-white" : "bg-stone-800 text-rose-300 border border-rose-800/60"
                     }">
                       ${pm.available ? "Available" : "Unavailable"}
@@ -2143,10 +2273,10 @@
               ${state.menu.map((item) => `
                 <div class="p-3.5 flex items-center justify-between gap-3">
                   <div>
-                    <div class="text-sm font-bold text-white">${item.name}</div>
-                    <div class="text-xs text-stone-400">${item.category} • ${formatPeso(item.price)} • <code>${item.sku}</code></div>
+                    <div class="text-sm font-bold text-white">${escapeHtml(item.name)}</div>
+                    <div class="text-xs text-stone-400">${escapeHtml(item.category)} • ${formatPeso(item.price)} • <code>${escapeHtml(item.sku)}</code></div>
                   </div>
-                  <button data-stock-sku="${item.sku}" data-next-avail="${!item.available}" class="btn-toggle-stock tap-target px-3.5 rounded-xl text-xs font-extrabold ${
+                  <button data-stock-sku="${escapeHtml(item.sku)}" data-next-avail="${!item.available}" class="btn-toggle-stock tap-target px-3.5 rounded-xl text-xs font-extrabold ${
                     item.available ? "bg-emerald-700 text-white" : "bg-stone-800 text-rose-300 border border-rose-800/60"
                   }">
                     ${item.available ? "Available" : "Sold Out"}
@@ -2167,17 +2297,17 @@
             <div class="w-full max-w-md rounded-2xl bg-stone-900 border border-amber-500/40 p-5 space-y-4">
               <div>
                 <div class="text-xs uppercase font-bold text-amber-400">Select ${maxCount > 1 ? "Up to " + maxCount + " Flavors" : "1 Flavor"}</div>
-                <h3 class="text-lg font-extrabold text-white">${item.name} — ${formatPeso(item.price)}</h3>
+                <h3 class="text-lg font-extrabold text-white">${escapeHtml(item.name)} — ${formatPeso(item.price)}</h3>
                 <p class="text-xs text-stone-400">Selected: ${state.pickedFlavors.length} / ${maxCount}</p>
               </div>
               <div class="grid grid-cols-2 gap-2">
                 ${WING_FLAVORS.map((fl) => {
                   const selected = state.pickedFlavors.includes(fl);
                   return `
-                    <button data-flavor="${fl}" class="btn-flavor-choice tap-target px-3 rounded-xl text-xs font-bold border ${
+                    <button data-flavor="${escapeHtml(fl)}" class="btn-flavor-choice tap-target px-3 rounded-xl text-xs font-bold border ${
                       selected ? "bg-amber-500 text-stone-950 border-amber-300" : "bg-stone-950 text-stone-200 border-stone-700"
                     }">
-                      ${fl}
+                      ${escapeHtml(fl)}
                     </button>
                   `;
                 }).join("")}
@@ -2200,7 +2330,7 @@
         const f = state.checkoutForm;
         const isDelivery = f.orderType === "delivery";
         const activePmObj = state.paymentMethods[f.paymentMethod] || DEFAULT_PAYMENT_METHODS.cash;
-        const isElectronic = f.paymentMethod === "gcash" || f.paymentMethod === "maribank";
+        const isElectronic = isElectronicMethod(f.paymentMethod);
 
         return `
           <div class="fixed inset-0 z-40 bg-black/85 overflow-y-auto p-3 flex justify-center items-start">
@@ -2214,14 +2344,14 @@
                 ${state.cart.map((c) => `
                   <div class="flex items-center justify-between gap-2 bg-stone-950 border border-stone-800 rounded-xl p-2.5 text-xs">
                     <div class="min-w-0">
-                      <div class="font-bold text-white truncate">${c.name}</div>
-                      ${c.flavor ? `<div class="text-amber-300 text-[11px]">Flavor: ${c.flavor}</div>` : ""}
+                      <div class="font-bold text-white truncate">${escapeHtml(c.name)}</div>
+                      ${c.flavor ? `<div class="text-amber-300 text-[11px]">Flavor: ${escapeHtml(c.flavor)}</div>` : ""}
                       <div class="text-stone-400">${formatPeso(c.price)} each</div>
                     </div>
                     <div class="flex items-center gap-1.5 shrink-0">
-                      <button type="button" data-cart-key="${c.cartKey}" data-delta="-1" class="btn-cart-qty w-9 h-9 rounded-lg bg-stone-800 text-white font-bold">-</button>
+                      <button type="button" data-cart-key="${escapeHtml(c.cartKey)}" data-delta="-1" class="btn-cart-qty w-9 h-9 rounded-lg bg-stone-800 text-white font-bold">-</button>
                       <span class="w-6 text-center font-extrabold text-white">${c.quantity}</span>
-                      <button type="button" data-cart-key="${c.cartKey}" data-delta="1" class="btn-cart-qty w-9 h-9 rounded-lg bg-stone-800 text-white font-bold">+</button>
+                      <button type="button" data-cart-key="${escapeHtml(c.cartKey)}" data-delta="1" class="btn-cart-qty w-9 h-9 rounded-lg bg-stone-800 text-white font-bold">+</button>
                     </div>
                   </div>
                 `).join("")}
@@ -2243,12 +2373,12 @@
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label class="block text-xs font-bold text-stone-300 mb-1">Full Name *</label>
-                  <input id="input-cust-name" type="text" required value="${f.customerName}" placeholder="Your name"
+                  <input id="input-cust-name" type="text" required value="${escapeHtml(f.customerName)}" placeholder="Your name"
                     class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
                 </div>
                 <div>
                   <label class="block text-xs font-bold text-stone-300 mb-1">Contact Number *</label>
-                  <input id="input-cust-phone" type="tel" required value="${f.phone}" placeholder="09XX XXX XXXX"
+                  <input id="input-cust-phone" type="tel" required value="${escapeHtml(f.phone)}" placeholder="09XX XXX XXXX"
                     class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
                 </div>
               </div>
@@ -2259,15 +2389,15 @@
                     <label class="block text-xs font-bold text-stone-300 mb-1">Delivery Location *</label>
                     <select id="select-delivery-loc" class="tap-target w-full rounded-xl bg-stone-900 border border-stone-700 px-3 text-sm text-white">
                       ${DELIVERY_LOCATIONS.map((loc) => `
-                        <option value="${loc.name}" ${f.deliveryLocation === loc.name ? "selected" : ""}>
-                          ${loc.name} (Est. ${formatPeso(loc.fee)})
+                        <option value="${escapeHtml(loc.name)}" ${f.deliveryLocation === loc.name ? "selected" : ""}>
+                          ${escapeHtml(loc.name)} (Est. ${formatPeso(loc.fee)})
                         </option>
                       `).join("")}
                     </select>
                   </div>
                   <div>
                     <label class="block text-xs font-bold text-stone-300 mb-1">Delivery Address *</label>
-                    <input id="input-delivery-addr" type="text" value="${f.deliveryAddress}" placeholder="House/Bldg, Street, Barangay"
+                    <input id="input-delivery-addr" type="text" value="${escapeHtml(f.deliveryAddress)}" placeholder="House/Bldg, Street, Barangay"
                       class="tap-target w-full rounded-xl bg-stone-900 border border-stone-700 px-3.5 text-sm text-white" />
                   </div>
                 </div>
@@ -2287,7 +2417,7 @@
                             ? "bg-amber-500 text-stone-950 border-amber-300"
                             : "bg-stone-950 text-stone-200 border-stone-700"
                       }">
-                        <span>${pmInfo.label}</span>
+                        <span>${escapeHtml(pmInfo.label)}</span>
                         <span class="text-[10px] font-bold ${
                           !pmInfo.available ? "text-rose-400" : isSelected ? "text-stone-900" : "text-emerald-400"
                         }">
@@ -2301,33 +2431,37 @@
 
               ${isElectronic ? `
                 <div class="space-y-3 bg-stone-950/70 border border-amber-500/30 p-3.5 rounded-xl">
-                  <p class="text-xs text-amber-200">${activePmObj.instructions || ""}</p>
+                  <p class="text-xs text-amber-200">${escapeHtml(activePmObj.instructions || "")}</p>
                   ${activePmObj.qr_url ? `
                     <div class="rounded-xl bg-white p-3 text-center space-y-1.5">
-                      <img src="${activePmObj.qr_url}" alt="${activePmObj.label} QR Code" class="max-h-64 mx-auto rounded-lg object-contain" />
-                      ${activePmObj.account_name ? `<div class="text-xs font-extrabold text-stone-900">${activePmObj.account_name}</div>` : ""}
-                      ${activePmObj.account_hint ? `<div class="text-[11px] font-semibold text-stone-600">${activePmObj.account_hint}</div>` : ""}
-                      <a href="${activePmObj.qr_url}" target="_blank" rel="noopener noreferrer" download class="inline-block text-[11px] font-bold text-amber-700 underline pt-0.5">
+                      <img src="${escapeHtml(activePmObj.qr_url)}" alt="${escapeHtml(activePmObj.label)} QR Code" class="max-h-64 mx-auto rounded-lg object-contain" />
+                      ${activePmObj.account_name ? `<div class="text-xs font-extrabold text-stone-900">${escapeHtml(activePmObj.account_name)}</div>` : ""}
+                      ${activePmObj.account_hint ? `<div class="text-[11px] font-semibold text-stone-600">${escapeHtml(activePmObj.account_hint)}</div>` : ""}
+                      <a href="${escapeHtml(activePmObj.qr_url)}" target="_blank" rel="noopener noreferrer" download class="inline-block text-[11px] font-bold text-amber-700 underline pt-0.5">
                         Open / Save QR Code
                       </a>
                     </div>
                   ` : ""}
                   <div>
-                    <label class="block text-xs font-bold text-stone-300 mb-1">${activePmObj.label} Reference Number *</label>
-                    <input id="input-pay-ref" type="text" value="${f.paymentReference}" placeholder="Enter reference number"
-                      class="tap-target w-full rounded-xl bg-stone-900 border border-stone-700 px-3.5 text-sm text-white" />
+                    <label class="block text-xs font-bold text-amber-400 mb-1">Upload ${escapeHtml(activePmObj.label)} Receipt Screenshot *</label>
+                    <input id="input-pay-proof" type="file" accept="image/*"
+                      class="block w-full text-xs text-stone-300 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-amber-500 file:text-stone-950 file:font-extrabold" />
+                    ${f.proofPreviewUrl ? `
+                      <img src="${escapeHtml(f.proofPreviewUrl)}" alt="Receipt screenshot preview"
+                        class="mt-2 max-h-44 w-full rounded-lg bg-black border border-stone-800 object-contain" />
+                    ` : ""}
                   </div>
                   <div>
-                    <label class="block text-xs font-bold text-stone-300 mb-1">Payment Screenshot (Optional)</label>
-                    <input id="input-pay-proof" type="file" accept="image/jpeg,image/png,image/webp"
-                      class="block w-full text-xs text-stone-300 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-stone-800 file:text-amber-300 file:font-bold" />
+                    <label class="block text-xs font-bold text-stone-300 mb-1">${escapeHtml(activePmObj.label)} Reference Number *</label>
+                    <input id="input-pay-ref" type="text" value="${escapeHtml(f.paymentReference)}" placeholder="Enter reference number"
+                      class="tap-target w-full rounded-xl bg-stone-900 border border-stone-700 px-3.5 text-sm text-white" />
                   </div>
                 </div>
               ` : ""}
 
               <div>
                 <label class="block text-xs font-bold text-stone-300 mb-1">Order Notes (Optional)</label>
-                <input id="input-order-notes" type="text" value="${f.notes}" placeholder="Any special instructions..."
+                <input id="input-order-notes" type="text" value="${escapeHtml(f.notes)}" placeholder="Any special instructions..."
                   class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
               </div>
 
@@ -2357,7 +2491,7 @@
                 `}
               </div>
 
-              ${state.checkoutError ? `<p class="text-xs text-rose-400 font-semibold">${state.checkoutError}</p>` : ""}
+              ${state.checkoutError ? `<p class="text-xs text-rose-400 font-semibold">${escapeHtml(state.checkoutError)}</p>` : ""}
 
               <button type="submit" ${state.submittingOrder ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-sm">
                 ${state.submittingOrder ? "Submitting Order..." : "Place Order"}
@@ -2436,7 +2570,7 @@
         if (btnOpenCheckout) btnOpenCheckout.onclick = () => { state.checkoutError = ""; state.checkoutOpen = true; render(); };
 
         const btnCloseCheckout = document.getElementById("btn-close-checkout");
-        if (btnCloseCheckout) btnCloseCheckout.onclick = () => { state.checkoutOpen = false; render(); };
+        if (btnCloseCheckout) btnCloseCheckout.onclick = () => { clearProofPreview(); state.checkoutOpen = false; render(); };
 
         document.querySelectorAll(".btn-cart-qty").forEach((btn) => {
           btn.onclick = () => updateCartQty(btn.getAttribute("data-cart-key"), Number(btn.getAttribute("data-delta")));
@@ -2450,6 +2584,7 @@
           btn.onclick = () => {
             const pm = btn.getAttribute("data-pay-method") || "cash";
             if (state.paymentMethods[pm] && state.paymentMethods[pm].available) {
+              if (!isElectronicMethod(pm)) clearProofPreview();
               state.checkoutForm.paymentMethod = pm;
               render();
             }
@@ -2462,22 +2597,30 @@
           const loc = document.getElementById("select-delivery-loc");
           const addr = document.getElementById("input-delivery-addr");
           const ref = document.getElementById("input-pay-ref");
-          const proof = document.getElementById("input-pay-proof");
           const notes = document.getElementById("input-order-notes");
           if (n) state.checkoutForm.customerName = n.value;
           if (p) state.checkoutForm.phone = p.value;
           if (loc) state.checkoutForm.deliveryLocation = loc.value;
           if (addr) state.checkoutForm.deliveryAddress = addr.value;
           if (ref) state.checkoutForm.paymentReference = ref.value;
-          if (proof && proof.files && proof.files[0]) state.checkoutForm.proofFile = proof.files[0];
           if (notes) state.checkoutForm.notes = notes.value;
         };
 
         const checkoutFormEl = document.getElementById("form-customer-checkout");
         if (checkoutFormEl) {
           checkoutFormEl.oninput = syncCheckoutFields;
-          checkoutFormEl.onchange = () => {
+          checkoutFormEl.onchange = (e) => {
             syncCheckoutFields();
+            if (e.target && e.target.id === "input-pay-proof") {
+              const file = e.target.files && e.target.files[0] ? e.target.files[0] : null;
+              if (state.checkoutForm.proofPreviewUrl) {
+                try { URL.revokeObjectURL(state.checkoutForm.proofPreviewUrl); } catch (_err) {}
+              }
+              state.checkoutForm.proofFile = file;
+              state.checkoutForm.proofPreviewUrl = file ? URL.createObjectURL(file) : "";
+              render();
+              return;
+            }
             if (document.activeElement && document.activeElement.id === "select-delivery-loc") render();
           };
           checkoutFormEl.onsubmit = (e) => { syncCheckoutFields(); handleCustomerCheckoutSubmit(e); };
@@ -2551,6 +2694,14 @@
           inp.oninput = () => {
             const ordNum = inp.getAttribute("data-ref-note");
             if (ordNum) state.rejectNoteDrafts[ordNum] = inp.value;
+          };
+        });
+
+        document.querySelectorAll(".btn-mark-paid").forEach((btn) => {
+          btn.onclick = () => {
+            const ordNum = btn.getAttribute("data-mark-paid-order");
+            const ord = state.staffOrders.find((o) => String(o.order_number) === String(ordNum));
+            if (ord) staffMarkPaid(ord);
           };
         });
 
