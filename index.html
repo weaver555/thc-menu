@@ -105,7 +105,7 @@
         { sku: "BWF-ALOHA", name: "Aloha", category: "Burger w/ Fries", price: 150, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
         { sku: "BWF-TEXAS-BBQ", name: "Texas BBQ", category: "Burger w/ Fries", price: 170, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
         { sku: "BWF-POUND-FOR-POUND", name: "Pound for Pound", category: "Burger w/ Fries", price: 210, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
-        { sku: "BWF-TRIPPLE-DOUBLE", name: "Tripple Double", category: "Burger w/ Fries", price: 300, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
+        { sku: "BWF-TRIPPLE-DOUBLE", name: "Triple Double", category: "Burger w/ Fries", price: 300, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Burger w/ Fries." },
         { sku: "FRIES-PLAIN", name: "Plain", category: "Fries", price: 100, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Fries." },
         { sku: "FRIES-VEGETARIAN", name: "Vegetarian", category: "Fries", price: 130, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Fries." },
         { sku: "FRIES-EVERYTHING-BUT-CHEESE", name: "Everything But Cheese", category: "Fries", price: 120, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, desc: "Fries." },
@@ -293,7 +293,7 @@
       const state = {
         entryPortal: entryPortal, // 'customer' | 'cashier' | 'rider' | 'manager'
         storeOpen: true,
-        closedMessage: "we are close for now",
+        closedMessage: "We are closed for now",
         scheduleNote: "We are open at 4pm up 2am and close Saturday.",
         customerTab: "menu",
         staffTab: "active",
@@ -355,6 +355,7 @@
 
       let supabaseClient = null;
       let trackingChannel = null;
+      let trackingPollTimer = null;
       let staffRealtimeChannel = null;
       let customerMapInstance = null;
       let customerRiderMarker = null;
@@ -405,7 +406,7 @@
           await syncPublicMenuAvailability();
           await loadPublicPaymentMethods();
           if (!silent) render();
-        } catch (err) {
+        } catch (_err) {
           state.liveMode = false;
           render();
         }
@@ -588,6 +589,18 @@
               if (Array.isArray(slotsData)) state.activeCashierSlots = slotsData;
             } catch (_e) {}
           }
+
+          if (state.entryPortal === "rider" && riderWatchId === null) {
+            const onWayOrder = state.staffOrders.find(
+              (o) =>
+                o.order_type === "delivery" &&
+                !isHistoryStatus(o.status) &&
+                String(o.rider_status || "").toLowerCase() === "on_the_way"
+            );
+            if (onWayOrder) {
+              startRiderGpsTracking(onWayOrder.order_number);
+            }
+          }
         } catch (err) {
           if (!silent) setToast("Could not load orders: " + (err.message || "unknown error"));
         } finally {
@@ -728,11 +741,39 @@
         }
       }
 
-      function subscribeCustomerOrderRealtime(orderNumber) {
+      function applyTrackedOrderUpdate(updated) {
+        const prev = state.trackedOrderDetail || {};
+        const prevRiderStatus = prev.rider_status || "";
+        const nextRiderStatus = updated.rider_status || "";
+        const prevOrderStatus = prev.status || "";
+        const nextOrderStatus = updated.status || "";
+
+        state.trackedOrderDetail = { ...prev, ...updated };
+
+        if (nextOrderStatus === "ready" && prevOrderStatus !== "ready") {
+          playCustomerNotificationChime();
+          state.customerRiderAlert = "🍔 Your food is READY for delivery! Waiting for rider pickup.";
+        } else if (nextRiderStatus && nextRiderStatus !== prevRiderStatus) {
+          playCustomerNotificationChime();
+          if (nextRiderStatus === "received") {
+            state.customerRiderAlert = "🛵 Your rider has accepted your order at the kitchen!";
+          } else if (nextRiderStatus === "on_the_way") {
+            state.customerRiderAlert = "🛵 Rider is ON THE WAY! Watch the live map below as your rider approaches.";
+          } else if (nextRiderStatus === "done") {
+            state.customerRiderAlert = "✅ Your order has been delivered! Enjoy your meal from The Hangover Chefs.";
+          }
+        }
+      }
+
+      function subscribeCustomerOrderRealtime(orderNumber, tokenOrNumber) {
         if (!supabaseClient || !state.liveMode || !orderNumber) return;
         if (trackingChannel) {
           try { supabaseClient.removeChannel(trackingChannel); } catch (_e) {}
           trackingChannel = null;
+        }
+        if (trackingPollTimer) {
+          clearInterval(trackingPollTimer);
+          trackingPollTimer = null;
         }
         trackingChannel = supabaseClient
           .channel("order-track-" + orderNumber)
@@ -745,32 +786,24 @@
               filter: "order_number=eq." + orderNumber
             },
             (payload) => {
-              const updated = payload.new || {};
-              const prev = state.trackedOrderDetail || {};
-              const prevRiderStatus = prev.rider_status || "";
-              const nextRiderStatus = updated.rider_status || "";
-              const prevOrderStatus = prev.status || "";
-              const nextOrderStatus = updated.status || "";
-
-              state.trackedOrderDetail = { ...prev, ...updated };
-
-              if (nextOrderStatus === "ready" && prevOrderStatus !== "ready") {
-                playCustomerNotificationChime();
-                state.customerRiderAlert = "🍔 Your food is READY for delivery! Waiting for rider pickup.";
-              } else if (nextRiderStatus && nextRiderStatus !== prevRiderStatus) {
-                playCustomerNotificationChime();
-                if (nextRiderStatus === "received") {
-                  state.customerRiderAlert = "🛵 Your rider has accepted your order at the kitchen!";
-                } else if (nextRiderStatus === "on_the_way") {
-                  state.customerRiderAlert = "🛵 Rider is ON THE WAY! Watch the live map below as your rider approaches.";
-                } else if (nextRiderStatus === "done") {
-                  state.customerRiderAlert = "✅ Your order has been delivered! Enjoy your meal from The Hangover Chefs.";
-                }
-              }
+              applyTrackedOrderUpdate(payload.new || {});
               render();
             }
           )
           .subscribe();
+
+        trackingPollTimer = setInterval(async () => {
+          if (state.entryPortal !== "customer" || state.customerTab !== "orders" || !state.trackedOrderDetail) return;
+          try {
+            const { data, error } = await supabaseClient.rpc("customer_order_tracking", {
+              p_tracking_token: tokenOrNumber || String(orderNumber)
+            });
+            if (!error && data) {
+              applyTrackedOrderUpdate(data);
+              render();
+            }
+          } catch (_e) {}
+        }, 9000);
       }
 
       function mountOrUpdateCustomerMap() {
@@ -1015,9 +1048,10 @@
 
             state.lastOrderReceipt = receipt;
             saveCustomerOrderToHistory(receipt);
-            if (trackingToken) {
-              state.lookupTokenInput = trackingToken;
-              await fetchCustomerTracking(trackingToken);
+            if (trackingToken || orderNumber) {
+              const lookupKey = trackingToken || orderNumber;
+              state.lookupTokenInput = lookupKey;
+              await fetchCustomerTracking(lookupKey);
             }
           }
 
@@ -1048,9 +1082,9 @@
             if (error) throw error;
             if (data) {
               state.trackedOrderDetail = data;
-              if (data.order_number) subscribeCustomerOrderRealtime(data.order_number);
+              if (data.order_number) subscribeCustomerOrderRealtime(data.order_number, query);
             } else {
-              state.trackingMessage = "No order matched that tracking token.";
+              state.trackingMessage = "No order matched that tracking token or order number.";
             }
           }
         } catch (err) {
@@ -1376,10 +1410,6 @@
           `;
         }
 
-        // Strict page-to-role separation:
-        // - If Manager logs into ?page=rider -> becomes Rider only
-        // - If Manager logs into ?page=cashier -> becomes Cashier 1 or Cashier 2
-        // - If Manager logs into ?page=manager -> becomes Manager Inspector
         if (state.entryPortal === "rider") {
           return renderRiderView(riderActiveDeliveries, historyStaffOrders);
         }
@@ -1390,7 +1420,10 @@
               <div class="rounded-2xl bg-rose-950/40 border border-rose-700/60 p-5 space-y-3 max-w-md mx-auto">
                 <h2 class="text-lg font-extrabold text-rose-200">Cashier Access Only</h2>
                 <p class="text-xs text-rose-200/80">Rider accounts must use <code>?page=rider</code>.</p>
-                <a href="?page=rider" class="tap-target inline-flex items-center px-4 rounded-xl bg-sky-400 text-stone-950 font-extrabold text-xs">Open Rider Login</a>
+                <div class="flex gap-2">
+                  <a href="?page=rider" class="tap-target inline-flex items-center px-4 rounded-xl bg-sky-400 text-stone-950 font-extrabold text-xs">Open Rider Login</a>
+                  <button id="btn-staff-logout" class="tap-target px-4 rounded-xl bg-stone-800 text-white font-bold text-xs">Sign Out</button>
+                </div>
               </div>
             `;
           }
@@ -1403,6 +1436,7 @@
               <div class="rounded-2xl bg-rose-950/40 border border-rose-700/60 p-5 space-y-3 max-w-md mx-auto">
                 <h2 class="text-lg font-extrabold text-rose-200">Manager Inspector Only</h2>
                 <p class="text-xs text-rose-200/80">Only Manager accounts can inspect the fleet and cashier queues.</p>
+                <button id="btn-staff-logout" class="tap-target px-4 rounded-xl bg-stone-800 text-white font-bold text-xs">Sign Out</button>
               </div>
             `;
           }
@@ -1516,7 +1550,6 @@
           const oStat = String(activeTracked?.status || "").toLowerCase();
           const rStat = String(activeTracked?.rider_status || "").toLowerCase();
 
-          // Grab-style 5-step progress indicator
           let grabStep = 1;
           if (["confirmed", "preparing"].includes(oStat)) grabStep = 2;
           if (oStat === "ready" && (!rStat || rStat === "unassigned" || rStat === "received")) grabStep = 3;
@@ -1655,7 +1688,7 @@
               <div class="inline-block px-3 py-1 rounded-full bg-rose-950 text-rose-300 border border-rose-800/60 text-xs font-extrabold uppercase tracking-wider">
                 Store Closed
               </div>
-              <h2 class="text-2xl font-extrabold text-white">${state.closedMessage || "we are close for now"}</h2>
+              <h2 class="text-2xl font-extrabold text-white">${state.closedMessage || "We are closed for now"}</h2>
               <p class="text-sm text-amber-300 font-semibold">${state.scheduleNote || "We are open at 4pm up 2am and close Saturday."}</p>
               <div class="pt-2 flex flex-wrap justify-center gap-2">
                 <button id="btn-go-orders-closed" class="tap-target px-4 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 text-xs font-bold">
@@ -2585,6 +2618,19 @@
           };
         });
       }
+
+      window.addEventListener("pagehide", () => {
+        stopRiderGpsTracking();
+        if (trackingPollTimer) {
+          clearInterval(trackingPollTimer);
+          trackingPollTimer = null;
+        }
+        if (supabaseClient && state.entryPortal === "cashier" && state.staffSession) {
+          try {
+            supabaseClient.rpc("claim_cashier_slot", { p_release: true });
+          } catch (_e) {}
+        }
+      });
 
       render();
       initSupabase(true);
