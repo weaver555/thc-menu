@@ -2,20 +2,37 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#12100e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <title>THE HANGOVER CHEFS — THC Burger Project PH</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <style>
-    body {
+    * { -webkit-tap-highlight-color: transparent; }
+    html, body {
       background-color: #12100e;
       color: #f8f5ef;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overscroll-behavior-y: contain;
+    }
+    body {
+      min-height: 100dvh;
+      padding-bottom: calc(7rem + env(safe-area-inset-bottom));
+    }
+    .safe-bottom {
+      padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
     }
     .tap-target {
-      min-height: 48px;
+      min-height: 44px;
+      touch-action: manipulation;
+    }
+    .scroll-smooth-ios {
+      -webkit-overflow-scrolling: touch;
     }
     .cartoon-rider-pin {
       display: flex;
@@ -38,7 +55,7 @@
     }
   </style>
 </head>
-<body class="min-h-screen bg-[#12100e] text-[#f8f5ef] pb-28">
+<body class="bg-[#12100e] text-[#f8f5ef]">
   <div id="app"></div>
 
   <script>
@@ -54,8 +71,7 @@
       const DEFAULT_SB_URL = "https://urkfayyrpmgcqfmsgshu.supabase.co";
       const DEFAULT_SB_KEY = "sb_publishable_Z1SYBoavkxWZuq01LM-8eA_2-v-Wuwp";
       const DEFAULT_MESSENGER_URL = "https://www.facebook.com/share/1A1z3P7pya/";
-      // Downtown Maasin City fallback center
-      const DEFAULT_MAP_CENTER = [10.1325, 124.8448];
+      const DEFAULT_MAP_CENTER = [10.1325, 124.8448]; // Maasin City center
       const MAX_PROOF_BYTES = 10 * 1024 * 1024;
 
       const WING_FLAVORS = [
@@ -63,12 +79,37 @@
         "Buttered Garlic", "Yangnyeom", "Jack Daniels", "Snow Cheese"
       ];
 
+      function safeGetStorage(key) {
+        try { return localStorage.getItem(key); } catch (_e) { return null; }
+      }
+      function safeSetStorage(key, val) {
+        try { localStorage.setItem(key, val); } catch (_e) {}
+      }
+      function readJsonStorage(key, fallback) {
+        try {
+          const raw = safeGetStorage(key);
+          return raw ? (JSON.parse(raw) ?? fallback) : fallback;
+        } catch (_e) { return fallback; }
+      }
+      function writeJsonStorage(key, value) {
+        try { safeSetStorage(key, JSON.stringify(value)); } catch (_e) {}
+      }
+
       function buildDefaultFlavorAvailability() {
         const map = {};
-        WING_FLAVORS.forEach((fl) => {
-          map[fl] = true;
-        });
+        WING_FLAVORS.forEach((fl) => { map[fl] = true; });
         return map;
+      }
+
+      function loadInitialFlavors() {
+        const base = buildDefaultFlavorAvailability();
+        const saved = readJsonStorage(STORAGE_KEYS.FLAVORS, null);
+        if (saved && typeof saved === "object") {
+          WING_FLAVORS.forEach((fl) => {
+            if (Object.prototype.hasOwnProperty.call(saved, fl)) base[fl] = saved[fl] !== false;
+          });
+        }
+        return base;
       }
 
       const DELIVERY_LOCATIONS = [
@@ -155,35 +196,7 @@
         "Ricemeal", "Fries", "Wombo Combo", "Add Ons"
       ];
 
-      const HISTORY_STATUSES = ["completed", "Delivered", "cancelled", "Cancelled"];
-
-      function readJsonStorage(key, fallback) {
-        try {
-          const raw = localStorage.getItem(key);
-          if (!raw) return fallback;
-          const parsed = JSON.parse(raw);
-          return parsed ?? fallback;
-        } catch (_err) {
-          return fallback;
-        }
-      }
-
-      function writeJsonStorage(key, value) {
-        try { localStorage.setItem(key, JSON.stringify(value)); } catch (_err) {}
-      }
-
-      function loadInitialFlavors() {
-        const base = buildDefaultFlavorAvailability();
-        const saved = readJsonStorage(STORAGE_KEYS.FLAVORS, null);
-        if (saved && typeof saved === "object") {
-          WING_FLAVORS.forEach((fl) => {
-            if (Object.prototype.hasOwnProperty.call(saved, fl)) {
-              base[fl] = saved[fl] !== false;
-            }
-          });
-        }
-        return base;
-      }
+      const HISTORY_STATUSES = ["completed", "delivered", "cancelled", "canceled"];
 
       function escapeHtml(str) {
         return String(str ?? "")
@@ -195,7 +208,7 @@
       }
 
       function formatPeso(amount) {
-        if (amount === null || amount === undefined || Number.isNaN(Number(amount))) {
+        if (amount === null || amount === undefined || amount === "" || Number.isNaN(Number(amount))) {
           return "Pending confirmation";
         }
         return "₱" + Number(amount).toLocaleString("en-PH", {
@@ -206,9 +219,7 @@
 
       function paymentLabel(method) {
         const key = String(method || "").toLowerCase();
-        if (state && state.paymentMethods && state.paymentMethods[key]) {
-          return state.paymentMethods[key].label;
-        }
+        if (state && state.paymentMethods && state.paymentMethods[key]) return state.paymentMethods[key].label;
         if (key === "maribank") return "MariBank";
         if (key === "gcash") return "GCash";
         if (key === "cash") return "Cash";
@@ -227,64 +238,57 @@
         return state.flavorAvailability[flavor] !== false;
       }
 
+      function isHistoryStatus(status) {
+        return HISTORY_STATUSES.includes(String(status || "").toLowerCase());
+      }
+
       function hasValidCoords(lat, lng) {
         const nLat = Number(lat);
         const nLng = Number(lng);
-        return Number.isFinite(nLat) && Number.isFinite(nLng) && Math.abs(nLat) <= 90 && Math.abs(nLng) <= 180 && !(nLat === 0 && nLng === 0);
+        return Number.isFinite(nLat) && Number.isFinite(nLng) &&
+          Math.abs(nLat) <= 90 && Math.abs(nLng) <= 180 && !(nLat === 0 && nLng === 0);
       }
 
       function resolveProofUrl(order) {
         if (!order) return "";
-        if (order.payment_proof_url) return order.payment_proof_url;
-        const path = order.payment_proof_path || "";
+        if (order.payment_proof_url && /^https?:\/\//i.test(order.payment_proof_url)) {
+          return order.payment_proof_url;
+        }
+        const path = String(order.payment_proof_path || "").trim();
         if (path) {
           if (/^https?:\/\//i.test(path)) return path;
+          const normalized = path.replace(/^\/+/, "").replace(/^payment-proofs\//i, "");
           if (supabaseClient) {
-            const normalized = path.replace(/^payment-proofs\//i, "");
-            const { data } = supabaseClient.storage.from("payment-proofs").getPublicUrl(normalized);
-            if (data && data.publicUrl) return data.publicUrl;
+            try {
+              const { data } = supabaseClient.storage.from("payment-proofs").getPublicUrl(normalized);
+              if (data && data.publicUrl) return data.publicUrl;
+            } catch (_e) {}
           }
+          return `${DEFAULT_SB_URL}/storage/v1/object/public/payment-proofs/${encodeURI(normalized)}`;
         }
         const localMatch = (state.customerOrders || []).find(
           (o) => String(o.order_number) === String(order.order_number) && (o.payment_proof_url || o.payment_proof_path)
         );
-        if (localMatch) {
-          if (localMatch.payment_proof_url) return localMatch.payment_proof_url;
-          if (localMatch.payment_proof_path && supabaseClient) {
-            const normalized = String(localMatch.payment_proof_path).replace(/^payment-proofs\//i, "");
-            const { data } = supabaseClient.storage.from("payment-proofs").getPublicUrl(normalized);
-            if (data && data.publicUrl) return data.publicUrl;
-          }
-        }
+        if (localMatch) return resolveProofUrl(localMatch);
         return "";
       }
 
       function formatLoyverseOrderText(order, items) {
         const name = order.customer_name || "";
-        const address = order.order_type === "pickup"
+        const address = String(order.order_type || "").toLowerCase() === "pickup"
           ? "PICKUP"
           : [order.delivery_location, order.delivery_address].filter(Boolean).join(" - ");
         const cell = order.phone || "";
         const ordersList = (items || [])
-          .map((i) => {
-            const qty = i.quantity || 1;
-            const itemName = i.name || i.product_name || "";
-            const flavorSuffix = i.flavor ? ` (${i.flavor})` : "";
-            return `${qty}x ${itemName}${flavorSuffix}`.trim();
-          })
+          .map((i) => `${i.quantity || 1}x ${i.name || i.product_name || ""}${i.flavor ? ` (${i.flavor})` : ""}`.trim())
           .join(", ");
 
         const computedTotal = order.final_total !== null && order.final_total !== undefined
           ? Number(order.final_total)
           : Number(order.food_subtotal ?? order.total_amount ?? 0) +
-            (order.order_type === "delivery"
+            (String(order.order_type || "").toLowerCase() === "delivery"
               ? Number(order.delivery_fee ?? order.delivery_fee_estimate ?? 0)
               : 0);
-
-        const totalFormatted = "₱" + Number(computedTotal || 0).toLocaleString("en-PH", {
-          minimumFractionDigits: Number(computedTotal || 0) % 1 === 0 ? 0 : 2,
-          maximumFractionDigits: 2
-        });
 
         const payLabel = order.payment_method
           ? `${paymentLabel(order.payment_method).toUpperCase()} (${order.payment_status || "unpaid"})`
@@ -296,20 +300,25 @@
           `ADDRESS: ${address}`,
           `CELL #: ${cell}`,
           `ORDER/S: ${ordersList}`,
-          `CASH AMOUNT: ${totalFormatted} [${payLabel}]`
+          `CASH AMOUNT: ${formatPeso(computedTotal)} [${payLabel}]`
         ].join("\n");
       }
 
       async function copyLoyverseOrder(btn, encodedText) {
         const text = decodeURIComponent(encodedText);
-        try {
-          await navigator.clipboard.writeText(text);
-        } catch (_e) {
+        let copied = false;
+        if (navigator.clipboard && window.isSecureContext) {
+          try { await navigator.clipboard.writeText(text); copied = true; } catch (_e) {}
+        }
+        if (!copied) {
           const ta = document.createElement("textarea");
           ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.top = "-9999px";
           document.body.appendChild(ta);
           ta.select();
-          document.execCommand("copy");
+          try { document.execCommand("copy"); } catch (_e) {}
           document.body.removeChild(ta);
         }
         const orig = btn.textContent;
@@ -340,42 +349,24 @@
         const s = String(status || "").toLowerCase();
         if (s === "completed" || s === "delivered") return "bg-emerald-950/80 text-emerald-300 border-emerald-700/60";
         if (s === "cancelled" || s === "canceled") return "bg-rose-950/80 text-rose-300 border-rose-700/60";
-        if (s === "preparing" || s === "ready" || s === "out_for_delivery" || s === "on the way" || s === "rider assigned") {
+        if (["preparing", "ready", "out_for_delivery", "on the way", "rider assigned"].includes(s)) {
           return "bg-sky-950/80 text-sky-300 border-sky-700/60";
         }
         if (s === "confirmed") return "bg-amber-950/80 text-amber-300 border-amber-700/60";
         return "bg-stone-800 text-stone-200 border-stone-600";
       }
 
-      function isHistoryStatus(status) {
-        return HISTORY_STATUSES.includes(String(status || ""));
-      }
-
-      function looksLikeServiceRoleKey(key) {
-        if (!key) return false;
-        if (/service_role/i.test(key)) return true;
-        try {
-          const parts = key.split(".");
-          if (parts.length === 3) {
-            const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
-            if (payload && payload.role === "service_role") return true;
-          }
-        } catch (_e) {}
-        return false;
-      }
-
       const rawPageParam = (new URLSearchParams(window.location.search).get("page") || "").toLowerCase();
       const entryPortal = ["cashier", "rider", "manager"].includes(rawPageParam) ? rawPageParam : "customer";
 
       const state = {
-        entryPortal: entryPortal,
+        entryPortal,
         storeOpen: true,
         closedMessage: "We are closed for now",
         scheduleNote: "We are open at 4pm up 2am and close Saturday.",
         customerTab: "menu",
         staffTab: "active",
         riderTab: "active",
-        managerTab: "overview",
         selectedCategory: "All",
         searchQuery: "",
         menu: MENU_ITEMS.map((i) => ({ ...i })),
@@ -398,7 +389,6 @@
         },
         submittingOrder: false,
         checkoutError: "",
-        lastOrderReceipt: null,
         paymentMethods: JSON.parse(JSON.stringify(DEFAULT_PAYMENT_METHODS)),
         customerOrders: readJsonStorage(STORAGE_KEYS.ORDERS, []),
         lookupTokenInput: "",
@@ -406,11 +396,9 @@
         trackingLoading: false,
         trackingMessage: "",
         customerRiderAlert: "",
-        sbUrl: localStorage.getItem(STORAGE_KEYS.SB_URL) || DEFAULT_SB_URL,
-        sbAnonKey: localStorage.getItem(STORAGE_KEYS.SB_KEY) || DEFAULT_SB_KEY,
-        messengerUrl: localStorage.getItem(STORAGE_KEYS.MESSENGER_URL) || DEFAULT_MESSENGER_URL,
-        settingsOpen: false,
-        settingsError: "",
+        sbUrl: safeGetStorage(STORAGE_KEYS.SB_URL) || DEFAULT_SB_URL,
+        sbAnonKey: safeGetStorage(STORAGE_KEYS.SB_KEY) || DEFAULT_SB_KEY,
+        messengerUrl: safeGetStorage(STORAGE_KEYS.MESSENGER_URL) || DEFAULT_MESSENGER_URL,
         liveMode: false,
         staffSession: null,
         staffRole: null,
@@ -437,6 +425,7 @@
       let trackingChannel = null;
       let trackingPollTimer = null;
       let staffRealtimeChannel = null;
+      let staffPollTimer = null;
       let customerMapInstance = null;
       let customerRiderMarker = null;
       let lastMountedMapEl = null;
@@ -454,7 +443,7 @@
           window.__thcToastTimer = setTimeout(() => {
             state.toastMessage = "";
             render();
-          }, 5000);
+          }, 4500);
         }
       }
 
@@ -484,34 +473,20 @@
       }
 
       async function initSupabase(silent) {
-        const url = (state.sbUrl || "").trim();
-        const key = (state.sbAnonKey || "").trim();
-        if (!url || !key) {
-          supabaseClient = null;
-          state.liveMode = false;
-          render();
-          return;
-        }
-        if (looksLikeServiceRoleKey(key)) {
-          supabaseClient = null;
-          state.liveMode = false;
-          state.settingsError = "Blocked: Use only the public anon/publishable key.";
-          render();
-          return;
-        }
         try {
-          supabaseClient = window.supabase.createClient(url, key);
+          supabaseClient = window.supabase.createClient(state.sbUrl.trim(), state.sbAnonKey.trim());
           state.liveMode = true;
-          state.settingsError = "";
           const { data: sessData } = await supabaseClient.auth.getSession();
-          state.staffSession = sessData && sessData.session ? sessData.session : null;
+          state.staffSession = sessData?.session || null;
           if (state.staffSession && state.entryPortal !== "customer") {
             await verifyStaffRole();
           }
-          await loadStoreStatus();
-          await syncPublicMenuAvailability();
-          await syncPublicFlavorAvailability();
-          await loadPublicPaymentMethods();
+          await Promise.allSettled([
+            loadStoreStatus(),
+            syncPublicMenuAvailability(),
+            syncPublicFlavorAvailability(),
+            loadPublicPaymentMethods()
+          ]);
           if (!silent) render();
         } catch (_err) {
           state.liveMode = false;
@@ -532,7 +507,56 @@
             if (data.closed_message) state.closedMessage = data.closed_message;
             if (data.schedule_note) state.scheduleNote = data.schedule_note;
           }
-        } catch (_err) {}
+        } catch (_e) {}
+      }
+
+      async function syncPublicMenuAvailability() {
+        if (!supabaseClient) return;
+        try {
+          const { data, error } = await supabaseClient.rpc("public_product_availability");
+          if (error || !Array.isArray(data)) return;
+          const availMap = {};
+          data.forEach((row) => {
+            if (row && row.sku) availMap[row.sku] = { available: row.available !== false, stock_qty: row.stock_qty ?? null };
+          });
+          state.menu = state.menu.map((item) =>
+            Object.prototype.hasOwnProperty.call(availMap, item.sku)
+              ? { ...item, ...availMap[item.sku] }
+              : item
+          );
+        } catch (_e) {}
+      }
+
+      async function syncPublicFlavorAvailability() {
+        if (!supabaseClient) return;
+        try {
+          const { data, error } = await supabaseClient.rpc("public_flavor_availability");
+          if (error || !Array.isArray(data)) return;
+          const next = { ...state.flavorAvailability };
+          data.forEach((row) => {
+            const name = row?.flavor || row?.name;
+            if (name && Object.prototype.hasOwnProperty.call(next, name)) next[name] = row.available !== false;
+          });
+          state.flavorAvailability = next;
+          writeJsonStorage(STORAGE_KEYS.FLAVORS, next);
+        } catch (_e) {}
+      }
+
+      async function loadPublicPaymentMethods() {
+        if (!supabaseClient) return;
+        try {
+          const { data, error } = await supabaseClient
+            .from("payment_methods")
+            .select("method, label, available, account_name, account_hint, qr_url, instructions");
+          if (!error && Array.isArray(data)) {
+            data.forEach((row) => {
+              const key = String(row.method || "").toLowerCase();
+              if (key && state.paymentMethods[key]) {
+                state.paymentMethods[key] = { ...state.paymentMethods[key], ...row, available: row.available !== false };
+              }
+            });
+          }
+        } catch (_e) {}
       }
 
       async function staffToggleStoreOpen(nextOpen) {
@@ -545,98 +569,12 @@
             });
             if (error) throw error;
           } catch (err) {
-            setToast("Could not update store open/close status: " + err.message);
+            setToast("Could not update store status: " + err.message);
             return;
           }
         }
         state.storeOpen = nextOpen;
-        setToast(nextOpen ? "Store is now OPEN for customers." : "Store is now CLOSED.");
-      }
-
-      async function syncPublicMenuAvailability() {
-        if (!supabaseClient) return;
-        try {
-          const { data, error } = await supabaseClient.rpc("public_product_availability");
-          if (error || !Array.isArray(data)) return;
-          const availMap = {};
-          data.forEach((row) => {
-            if (row && row.sku) {
-              availMap[row.sku] = { available: row.available !== false, stock_qty: row.stock_qty ?? null };
-            }
-          });
-          state.menu = state.menu.map((item) => {
-            if (Object.prototype.hasOwnProperty.call(availMap, item.sku)) {
-              return { ...item, available: availMap[item.sku].available, stock_qty: availMap[item.sku].stock_qty };
-            }
-            return item;
-          });
-        } catch (_err) {}
-      }
-
-      async function syncPublicFlavorAvailability() {
-        if (!supabaseClient) return;
-        try {
-          const { data, error } = await supabaseClient.rpc("public_flavor_availability");
-          if (error || !Array.isArray(data)) return;
-          const next = { ...state.flavorAvailability };
-          data.forEach((row) => {
-            const name = row?.flavor || row?.name;
-            if (name && Object.prototype.hasOwnProperty.call(next, name)) {
-              next[name] = row.available !== false;
-            }
-          });
-          state.flavorAvailability = next;
-          writeJsonStorage(STORAGE_KEYS.FLAVORS, next);
-        } catch (_err) {}
-      }
-
-      async function staffToggleFlavor(flavor, nextAvail) {
-        if (!Object.prototype.hasOwnProperty.call(state.flavorAvailability, flavor)) return;
-        if (supabaseClient && state.liveMode) {
-          try {
-            const { error } = await supabaseClient.rpc("staff_set_flavor_availability", {
-              p_flavor: flavor,
-              p_available: nextAvail
-            });
-            if (error) throw error;
-          } catch (_err) {}
-        }
-        state.flavorAvailability = { ...state.flavorAvailability, [flavor]: nextAvail };
-        writeJsonStorage(STORAGE_KEYS.FLAVORS, state.flavorAvailability);
-        if (!nextAvail && state.pickedFlavors.includes(flavor)) {
-          state.pickedFlavors = state.pickedFlavors.filter((f) => f !== flavor);
-        }
-        setToast(flavor + " is now " + (nextAvail ? "Available" : "Sold Out") + ".");
-      }
-
-      async function loadPublicPaymentMethods() {
-        if (!supabaseClient) return;
-        try {
-          const { data, error } = await supabaseClient
-            .from("payment_methods")
-            .select("method, label, available, account_name, account_hint, qr_url, instructions");
-          if (!error && Array.isArray(data) && data.length > 0) {
-            data.forEach((row) => {
-              const key = String(row.method || "").toLowerCase();
-              if (key && state.paymentMethods[key]) {
-                state.paymentMethods[key] = {
-                  ...state.paymentMethods[key],
-                  label: row.label || state.paymentMethods[key].label,
-                  available: row.available !== false,
-                  account_name: row.account_name ?? state.paymentMethods[key].account_name,
-                  account_hint: row.account_hint ?? state.paymentMethods[key].account_hint,
-                  qr_url: row.qr_url ?? state.paymentMethods[key].qr_url,
-                  instructions: row.instructions || state.paymentMethods[key].instructions
-                };
-              }
-            });
-            const currentPm = state.checkoutForm.paymentMethod;
-            if (state.paymentMethods[currentPm] && !state.paymentMethods[currentPm].available) {
-              const firstAvail = ["cash", "maribank", "gcash"].find((m) => state.paymentMethods[m]?.available);
-              if (firstAvail) state.checkoutForm.paymentMethod = firstAvail;
-            }
-          }
-        } catch (_err) {}
+        setToast(nextOpen ? "Store is now OPEN." : "Store is now CLOSED.");
       }
 
       async function staffTogglePaymentMethod(method, nextAvail) {
@@ -658,60 +596,86 @@
         setToast(paymentLabel(key) + " is now " + (nextAvail ? "Available" : "Unavailable") + ".");
       }
 
+      async function staffToggleFlavor(flavor, nextAvail) {
+        if (!Object.prototype.hasOwnProperty.call(state.flavorAvailability, flavor)) return;
+        if (supabaseClient && state.liveMode) {
+          try {
+            await supabaseClient.rpc("staff_set_flavor_availability", { p_flavor: flavor, p_available: nextAvail });
+          } catch (_e) {}
+        }
+        state.flavorAvailability = { ...state.flavorAvailability, [flavor]: nextAvail };
+        writeJsonStorage(STORAGE_KEYS.FLAVORS, state.flavorAvailability);
+        setToast(flavor + " is now " + (nextAvail ? "Available" : "Sold Out") + ".");
+      }
+
+      async function staffToggleStock(sku, nextAvail) {
+        if (supabaseClient && state.liveMode) {
+          try {
+            const { error } = await supabaseClient.rpc("staff_update_product_availability", {
+              p_sku: sku,
+              p_available: nextAvail
+            });
+            if (error) throw error;
+          } catch (err) {
+            setToast("Could not update stock: " + err.message);
+            return;
+          }
+        }
+        state.menu = state.menu.map((m) => (m.sku === sku ? { ...m, available: nextAvail } : m));
+        setToast("Updated stock for " + sku);
+      }
+
       function subscribeStaffOrdersRealtime() {
-        if (!supabaseClient || !state.liveMode || staffRealtimeChannel) return;
-        staffRealtimeChannel = supabaseClient
-          .channel("staff-orders-live")
-          .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, () => {
-            loadStaffOrders(true);
-          })
-          .subscribe();
+        if (!supabaseClient || !state.liveMode) return;
+        if (!staffRealtimeChannel) {
+          staffRealtimeChannel = supabaseClient
+            .channel("staff-orders-live")
+            .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, () => {
+              loadStaffOrders(true);
+            })
+            .subscribe();
+        }
+        if (!staffPollTimer) {
+          // Cross-browser backup poll for phones where background WebSockets sleep
+          staffPollTimer = setInterval(() => {
+            if (document.visibilityState === "visible" && state.staffSession && state.entryPortal !== "customer") {
+              loadStaffOrders(true);
+            }
+          }, 10000);
+        }
       }
 
       async function verifyStaffRole() {
-        if (!supabaseClient || !state.staffSession) {
-          state.staffRole = null;
-          return null;
-        }
+        if (!supabaseClient || !state.staffSession) { state.staffRole = null; return null; }
         try {
           const { data, error } = await supabaseClient.rpc("staff_current_role");
-          if (error) {
-            state.staffRole = "unauthorized";
-            return "unauthorized";
-          }
+          if (error) { state.staffRole = "unauthorized"; return "unauthorized"; }
           const role = ["manager", "cashier", "rider"].includes(data) ? data : "unauthorized";
           state.staffRole = role;
-
           if (["manager", "cashier", "rider"].includes(role)) {
             if (state.entryPortal === "cashier" && ["manager", "cashier"].includes(role)) {
               try {
                 const { data: slotNum } = await supabaseClient.rpc("claim_cashier_slot", { p_release: false });
                 state.cashierSlotNumber = slotNum || 1;
-              } catch (_e) {
-                state.cashierSlotNumber = 1;
-              }
+              } catch (_e) { state.cashierSlotNumber = 1; }
             }
             await loadStaffOrders();
             subscribeStaffOrdersRealtime();
           }
           return role;
-        } catch (_err) {
-          state.staffRole = "unauthorized";
-          return "unauthorized";
-        }
+        } catch (_e) { state.staffRole = "unauthorized"; return "unauthorized"; }
       }
 
       async function loadStaffOrders(silent) {
         if (!supabaseClient || !["manager", "cashier", "rider"].includes(state.staffRole)) return;
-        if (!silent) {
-          state.staffLoading = true;
-          render();
-        }
+        if (!silent) { state.staffLoading = true; render(); }
         try {
-          const { data: activeData, error: activeErr } = await supabaseClient.rpc("staff_workflow_orders", { p_include_history: false });
-          const { data: histData, error: histErr } = await supabaseClient.rpc("staff_workflow_orders", { p_include_history: true });
-          if (!activeErr && !histErr && Array.isArray(activeData) && Array.isArray(histData)) {
-            const combined = [...activeData, ...histData];
+          const [activeRes, histRes] = await Promise.all([
+            supabaseClient.rpc("staff_workflow_orders", { p_include_history: false }),
+            supabaseClient.rpc("staff_workflow_orders", { p_include_history: true })
+          ]);
+          if (!activeRes.error && !histRes.error && Array.isArray(activeRes.data) && Array.isArray(histRes.data)) {
+            const combined = [...activeRes.data, ...histRes.data];
             const seen = new Set();
             state.staffOrders = combined.filter((o) => {
               const key = String(o.order_number || o.id);
@@ -720,35 +684,25 @@
               return true;
             });
           } else {
-            const { data: fallbackData, error: fbErr } = await supabaseClient.rpc("staff_list_orders");
-            if (!fbErr && Array.isArray(fallbackData)) {
-              state.staffOrders = fallbackData;
-            }
+            const { data: fallbackData } = await supabaseClient.rpc("staff_list_orders");
+            if (Array.isArray(fallbackData)) state.staffOrders = fallbackData;
           }
-
           if (state.entryPortal === "manager" && state.staffRole === "manager") {
             try {
               const { data: slotsData } = await supabaseClient.rpc("get_active_cashier_slots");
               if (Array.isArray(slotsData)) state.activeCashierSlots = slotsData;
             } catch (_e) {}
           }
-
           if (state.entryPortal === "rider" && riderWatchId === null) {
             const onWayOrder = state.staffOrders.find(
-              (o) =>
-                o.order_type === "delivery" &&
-                !isHistoryStatus(o.status) &&
+              (o) => String(o.order_type || "").toLowerCase() === "delivery" && !isHistoryStatus(o.status) &&
                 (["on_the_way", "on the way"].includes(String(o.rider_status || "").toLowerCase()) ||
                   String(o.status || "").toLowerCase() === "out_for_delivery")
             );
-            if (onWayOrder) {
-              startRiderGpsTracking(onWayOrder.order_number);
-            } else {
-              refreshRiderPositionNow(false);
-            }
+            if (onWayOrder) startRiderGpsTracking(onWayOrder.order_number);
           }
         } catch (err) {
-          if (!silent) setToast("Could not load orders: " + (err.message || "unknown error"));
+          if (!silent) setToast("Could not load orders: " + (err.message || "error"));
         } finally {
           state.staffLoading = false;
           render();
@@ -757,9 +711,7 @@
 
       async function requestScreenWakeLock() {
         try {
-          if ("wakeLock" in navigator && !riderWakeLock) {
-            riderWakeLock = await navigator.wakeLock.request("screen");
-          }
+          if ("wakeLock" in navigator && !riderWakeLock) riderWakeLock = await navigator.wakeLock.request("screen");
         } catch (_e) {}
       }
 
@@ -782,58 +734,42 @@
             reject(new Error("Geolocation not supported"));
             return;
           }
-          navigator.geolocation.getCurrentPosition(
-            (pos) => resolve(pos),
-            (err) => reject(err),
-            { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
-          );
+          navigator.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy: true, maximumAge: 0, timeout: 15000
+          });
         });
       }
 
       async function pushRiderLocation(orderNumber, lat, lng, riderStatus, accuracy) {
         const nowIso = new Date().toISOString();
         state.riderLastCoords = [lat, lng];
-        if (typeof accuracy === "number" && Number.isFinite(accuracy)) {
-          state.riderLastAccuracy = Math.round(accuracy);
-        }
-        const accSuffix = state.riderLastAccuracy ? ` (±${state.riderLastAccuracy}m)` : "";
+        if (typeof accuracy === "number" && Number.isFinite(accuracy)) state.riderLastAccuracy = Math.round(accuracy);
+        const accSuffix = state.riderLastAccuracy ? ` (±${state.riderLastAccuracy}m${state.riderLastAccuracy > 200 ? " • move outdoors" : ""})` : "";
         state.riderGpsStatus = `Live GPS (${lat.toFixed(5)}, ${lng.toFixed(5)})${accSuffix}`;
 
         if (orderNumber) {
           state.staffOrders = state.staffOrders.map((o) =>
             String(o.order_number) === String(orderNumber)
-              ? {
-                  ...o,
-                  rider_lat: lat,
-                  rider_lng: lng,
-                  rider_updated_at: nowIso,
-                  ...(riderStatus ? { rider_status: riderStatus } : {})
-                }
+              ? { ...o, rider_lat: lat, rider_lng: lng, rider_updated_at: nowIso, ...(riderStatus ? { rider_status: riderStatus } : {}) }
               : o
           );
         }
-
         if (supabaseClient && state.liveMode && orderNumber) {
           try {
-            const { error } = await supabaseClient.rpc("rider_update_delivery", {
+            await supabaseClient.rpc("rider_update_delivery", {
               p_order_number: String(orderNumber),
               p_rider_status: riderStatus || null,
               p_lat: lat,
               p_lng: lng
             });
-            if (error) {
-              state.riderGpsStatus = `GPS local (${lat.toFixed(5)}, ${lng.toFixed(5)})${accSuffix} • Sync note: ${error.message}`;
-            }
-          } catch (_err) {
-            state.riderGpsStatus = `GPS local (${lat.toFixed(5)}, ${lng.toFixed(5)})${accSuffix} • Offline/retry`;
-          }
+          } catch (_e) {}
         }
         if (state.entryPortal === "rider" || state.entryPortal === "manager") render();
       }
 
       function refreshRiderPositionNow(pushToActiveOrder = true) {
         if (!("geolocation" in navigator)) {
-          state.riderGpsStatus = "Geolocation not supported on this device";
+          state.riderGpsStatus = "Geolocation not supported";
           render();
           return;
         }
@@ -841,18 +777,13 @@
         render();
         getFreshGeoPosition()
           .then(async (pos) => {
-            const lat = pos.coords.latitude;
-            const lng = pos.coords.longitude;
-            const acc = pos.coords.accuracy;
             const targetOrder = pushToActiveOrder
-              ? (state.activeRiderOrderNumber ||
-                  state.staffOrders.find((o) => o.order_type === "delivery" && !isHistoryStatus(o.status))?.order_number ||
-                  null)
+              ? (state.activeRiderOrderNumber || state.staffOrders.find((o) => String(o.order_type || "").toLowerCase() === "delivery" && !isHistoryStatus(o.status))?.order_number || null)
               : null;
-            await pushRiderLocation(targetOrder, lat, lng, null, acc);
+            await pushRiderLocation(targetOrder, pos.coords.latitude, pos.coords.longitude, null, pos.coords.accuracy);
           })
           .catch((err) => {
-            state.riderGpsStatus = `GPS error (${err.code || "err"}): ${err.message}`;
+            state.riderGpsStatus = `GPS error: ${err.message}`;
             render();
           });
       }
@@ -860,20 +791,14 @@
       function startRiderGpsTracking(orderNumber) {
         state.activeRiderOrderNumber = String(orderNumber);
         requestScreenWakeLock();
-
         if (!("geolocation" in navigator)) {
-          state.riderGpsStatus = "Geolocation not supported on this browser";
+          state.riderGpsStatus = "Geolocation not supported";
           render();
           return;
         }
-
-        if (riderWatchId !== null) {
-          navigator.geolocation.clearWatch(riderWatchId);
-        }
-
+        if (riderWatchId !== null) navigator.geolocation.clearWatch(riderWatchId);
         state.riderGpsStatus = "Acquiring live GPS...";
         render();
-
         getFreshGeoPosition()
           .then(async (pos) => {
             riderLastPushAt = Date.now();
@@ -883,21 +808,13 @@
 
         riderWatchId = navigator.geolocation.watchPosition(
           async (pos) => {
-            const lat = pos.coords.latitude;
-            const lng = pos.coords.longitude;
-            state.riderLastCoords = [lat, lng];
-            if (typeof pos.coords.accuracy === "number") {
-              state.riderLastAccuracy = Math.round(pos.coords.accuracy);
-            }
-
             const now = Date.now();
             if (now - riderLastPushAt < 3000) return;
             riderLastPushAt = now;
-
-            await pushRiderLocation(orderNumber, lat, lng, null, pos.coords.accuracy);
+            await pushRiderLocation(orderNumber, pos.coords.latitude, pos.coords.longitude, null, pos.coords.accuracy);
           },
           (err) => {
-            state.riderGpsStatus = `GPS warning (${err.code}): ${err.message}`;
+            state.riderGpsStatus = `GPS warning: ${err.message}`;
             if (state.entryPortal === "rider") render();
           },
           { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
@@ -906,96 +823,28 @@
 
       async function riderAction(order, nextRiderStatus) {
         const ordNum = String(order.order_number);
+        let freshCoords = state.riderLastCoords;
+        try {
+          const pos = await getFreshGeoPosition();
+          freshCoords = [pos.coords.latitude, pos.coords.longitude];
+          state.riderLastCoords = freshCoords;
+        } catch (_e) {}
 
-        if (nextRiderStatus === "received") {
-          let freshCoords = state.riderLastCoords;
+        if (nextRiderStatus === "on_the_way") startRiderGpsTracking(ordNum);
+        if (nextRiderStatus === "done") stopRiderGpsTracking();
+
+        if (supabaseClient && state.liveMode) {
           try {
-            const pos = await getFreshGeoPosition();
-            freshCoords = [pos.coords.latitude, pos.coords.longitude];
-            state.riderLastCoords = freshCoords;
-            if (typeof pos.coords.accuracy === "number") state.riderLastAccuracy = Math.round(pos.coords.accuracy);
-          } catch (_e) {}
-
-          if (supabaseClient && state.liveMode) {
-            try {
-              const { error } = await supabaseClient.rpc("rider_update_delivery", {
-                p_order_number: ordNum,
-                p_rider_status: "received",
-                ...(freshCoords ? { p_lat: freshCoords[0], p_lng: freshCoords[1] } : {})
-              });
-              if (error) throw error;
-              await loadStaffOrders();
-            } catch (err) {
-              setToast("Could not accept delivery: " + err.message);
-              return;
-            }
-          }
-          setToast("Delivery #" + ordNum + " accepted! Customer notified.");
-        } else if (nextRiderStatus === "on_the_way") {
-          startRiderGpsTracking(ordNum);
-          let initCoords = state.riderLastCoords || DEFAULT_MAP_CENTER;
-          try {
-            const pos = await getFreshGeoPosition();
-            initCoords = [pos.coords.latitude, pos.coords.longitude];
-            state.riderLastCoords = initCoords;
-            if (typeof pos.coords.accuracy === "number") state.riderLastAccuracy = Math.round(pos.coords.accuracy);
-          } catch (_e) {}
-
-          if (supabaseClient && state.liveMode) {
-            try {
-              const { error } = await supabaseClient.rpc("rider_update_delivery", {
-                p_order_number: ordNum,
-                p_rider_status: "on_the_way",
-                p_lat: initCoords[0],
-                p_lng: initCoords[1]
-              });
-              if (error) throw error;
-              await loadStaffOrders();
-            } catch (err) {
-              setToast("Could not start delivery: " + err.message);
-              return;
-            }
-          }
-          setToast("On the way! Live map tracking started for Order #" + ordNum + ".");
-        } else if (nextRiderStatus === "done") {
-          stopRiderGpsTracking();
-          if (supabaseClient && state.liveMode) {
-            try {
-              const { error } = await supabaseClient.rpc("rider_update_delivery", {
-                p_order_number: ordNum,
-                p_rider_status: "done"
-              });
-              if (error) throw error;
-              await loadStaffOrders();
-            } catch (err) {
-              setToast("Could not complete delivery: " + err.message);
-              return;
-            }
-          }
-          setToast("Order #" + ordNum + " marked Done and moved to History!");
-        }
-      }
-
-      function applyTrackedOrderUpdate(updated) {
-        const prev = state.trackedOrderDetail || {};
-        const prevRiderStatus = prev.rider_status || "";
-        const nextRiderStatus = updated.rider_status !== undefined ? (updated.rider_status || "") : prevRiderStatus;
-        const prevOrderStatus = prev.status || "";
-        const nextOrderStatus = updated.status !== undefined ? (updated.status || "") : prevOrderStatus;
-
-        state.trackedOrderDetail = { ...prev, ...updated };
-
-        if (nextOrderStatus === "ready" && prevOrderStatus !== "ready") {
-          playCustomerNotificationChime();
-          state.customerRiderAlert = "🍔 Your food is READY for delivery! Waiting for rider pickup.";
-        } else if (nextRiderStatus && nextRiderStatus !== prevRiderStatus) {
-          playCustomerNotificationChime();
-          if (nextRiderStatus === "received") {
-            state.customerRiderAlert = "🛵 Your rider has accepted your order at the kitchen!";
-          } else if (nextRiderStatus === "on_the_way") {
-            state.customerRiderAlert = "🛵 Rider is ON THE WAY! Watch the live map below as your rider approaches.";
-          } else if (nextRiderStatus === "done") {
-            state.customerRiderAlert = "✅ Your order has been delivered! Enjoy your meal from The Hangover Chefs.";
+            const { error } = await supabaseClient.rpc("rider_update_delivery", {
+              p_order_number: ordNum,
+              p_rider_status: nextRiderStatus,
+              ...(freshCoords && nextRiderStatus !== "done" ? { p_lat: freshCoords[0], p_lng: freshCoords[1] } : {})
+            });
+            if (error) throw error;
+            await loadStaffOrders();
+            setToast(`Order #${ordNum} updated to ${nextRiderStatus.replace("_", " ").toUpperCase()}.`);
+          } catch (err) {
+            setToast("Action failed: " + err.message);
           }
         }
       }
@@ -1005,9 +854,7 @@
         if (!query || !supabaseClient || !state.liveMode) return;
         if (state.entryPortal !== "customer" || state.customerTab !== "orders") return;
         try {
-          const { data, error } = await supabaseClient.rpc("customer_order_tracking", {
-            p_tracking_token: query
-          });
+          const { data, error } = await supabaseClient.rpc("customer_order_tracking", { p_tracking_token: query });
           if (!error && data) {
             const row = Array.isArray(data) ? data[0] : data;
             if (row && typeof row === "object") {
@@ -1018,9 +865,9 @@
                 Number(prev.rider_lat) !== Number(row.rider_lat) ||
                 Number(prev.rider_lng) !== Number(row.rider_lng) ||
                 String(prev.rider_updated_at || "") !== String(row.rider_updated_at || "");
-
-              applyTrackedOrderUpdate(row);
+              state.trackedOrderDetail = { ...prev, ...row };
               if (changed) {
+                if (row.rider_status && row.rider_status !== prev.rider_status) playCustomerNotificationChime();
                 render();
               } else {
                 mountOrUpdateCustomerMap();
@@ -1033,76 +880,48 @@
       function subscribeCustomerOrderRealtime(orderNumber, tokenOrNumber) {
         const lookupKey = String(tokenOrNumber || orderNumber || "").trim();
         if (!lookupKey) return;
-
         if (trackingChannel && supabaseClient) {
           try { supabaseClient.removeChannel(trackingChannel); } catch (_e) {}
           trackingChannel = null;
         }
-        if (trackingPollTimer) {
-          clearInterval(trackingPollTimer);
-          trackingPollTimer = null;
-        }
-
+        if (trackingPollTimer) clearInterval(trackingPollTimer);
         if (supabaseClient && state.liveMode && orderNumber) {
           try {
             trackingChannel = supabaseClient
               .channel("order-track-" + orderNumber + "-" + Date.now())
-              .on(
-                "postgres_changes",
-                {
-                  event: "UPDATE",
-                  schema: "public",
-                  table: "orders",
-                  filter: "order_number=eq." + orderNumber
-                },
-                () => {
-                  pollTrackedOrderNow(lookupKey);
-                }
-              )
+              .on("postgres_changes", { event: "UPDATE", schema: "public", table: "orders", filter: "order_number=eq." + orderNumber }, () => {
+                pollTrackedOrderNow(lookupKey);
+              })
               .subscribe();
           } catch (_e) {}
         }
-
-        trackingPollTimer = setInterval(() => {
-          pollTrackedOrderNow(lookupKey);
-        }, 4000);
+        trackingPollTimer = setInterval(() => pollTrackedOrderNow(lookupKey), 4000);
       }
 
       function mountOrUpdateCustomerMap() {
         const mapEl = document.getElementById("customer-rider-map");
         const ord = state.trackedOrderDetail;
-        if (!mapEl || !ord || ord.order_type !== "delivery" || typeof L === "undefined") {
+        if (!mapEl || !ord || String(ord.order_type || "").toLowerCase() !== "delivery" || typeof L === "undefined") {
           destroyCustomerMap();
           return;
         }
-
         const lat = hasValidCoords(ord.rider_lat, ord.rider_lng) ? Number(ord.rider_lat) : DEFAULT_MAP_CENTER[0];
         const lng = hasValidCoords(ord.rider_lat, ord.rider_lng) ? Number(ord.rider_lng) : DEFAULT_MAP_CENTER[1];
         const coords = [lat, lng];
-
         const riderIcon = L.divIcon({
           className: "cartoon-rider-pin",
           html: `<div style="font-size:34px;line-height:1;">🛵</div><div class="cartoon-rider-badge">RIDER</div>`,
-          iconSize: [64, 48],
-          iconAnchor: [32, 36]
+          iconSize: [64, 48], iconAnchor: [32, 36]
         });
-
         if (!customerMapInstance || lastMountedMapEl !== mapEl || !mapEl._leaflet_id) {
           destroyCustomerMap();
           customerMapInstance = L.map(mapEl).setView(coords, 16);
-          L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-            maxZoom: 19,
-            attribution: "&copy; OpenStreetMap"
-          }).addTo(customerMapInstance);
-
+          L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(customerMapInstance);
           customerRiderMarker = L.marker(coords, { icon: riderIcon }).addTo(customerMapInstance);
           lastMountedMapEl = mapEl;
         } else {
-          if (customerRiderMarker) {
-            customerRiderMarker.setLatLng(coords);
-          } else {
-            customerRiderMarker = L.marker(coords, { icon: riderIcon }).addTo(customerMapInstance);
-          }
+          if (customerRiderMarker) customerRiderMarker.setLatLng(coords);
+          else customerRiderMarker = L.marker(coords, { icon: riderIcon }).addTo(customerMapInstance);
           customerMapInstance.panTo(coords, { animate: true });
           customerMapInstance.invalidateSize();
         }
@@ -1110,42 +929,25 @@
 
       function mountOrUpdateInspectorMap(activeDeliveries) {
         const mapEl = document.getElementById("manager-inspector-map");
-        if (!mapEl || typeof L === "undefined") {
-          destroyInspectorMap();
-          return;
-        }
-
+        if (!mapEl || typeof L === "undefined") { destroyInspectorMap(); return; }
         const firstWithCoords = activeDeliveries.find((d) => hasValidCoords(d.rider_lat, d.rider_lng));
-        const focusCoords = firstWithCoords
-          ? [Number(firstWithCoords.rider_lat), Number(firstWithCoords.rider_lng)]
-          : DEFAULT_MAP_CENTER;
-
+        const focusCoords = firstWithCoords ? [Number(firstWithCoords.rider_lat), Number(firstWithCoords.rider_lng)] : DEFAULT_MAP_CENTER;
         if (!inspectorMapInstance || !mapEl._leaflet_id) {
           destroyInspectorMap();
           inspectorMapInstance = L.map(mapEl).setView(focusCoords, 15);
-          L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-            maxZoom: 19,
-            attribution: "&copy; OpenStreetMap"
-          }).addTo(inspectorMapInstance);
+          L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(inspectorMapInstance);
         } else {
           inspectorMapInstance.panTo(focusCoords, { animate: true });
         }
-
-        inspectorMarkers.forEach((m) => {
-          try { inspectorMapInstance.removeLayer(m); } catch (_e) {}
-        });
+        inspectorMarkers.forEach((m) => { try { inspectorMapInstance.removeLayer(m); } catch (_e) {} });
         inspectorMarkers = [];
-
         activeDeliveries.forEach((ord) => {
           const lat = hasValidCoords(ord.rider_lat, ord.rider_lng) ? Number(ord.rider_lat) : focusCoords[0];
           const lng = hasValidCoords(ord.rider_lat, ord.rider_lng) ? Number(ord.rider_lng) : focusCoords[1];
-          const riderName = (ord.rider_email || "Rider").split("@")[0];
-          const label = `#${ord.order_number} • ${riderName}`;
           const rIcon = L.divIcon({
             className: "cartoon-rider-pin",
-            html: `<div style="font-size:32px;line-height:1;">🛵</div><div class="cartoon-rider-badge">${escapeHtml(label)}</div>`,
-            iconSize: [110, 48],
-            iconAnchor: [55, 36]
+            html: `<div style="font-size:32px;line-height:1;">🛵</div><div class="cartoon-rider-badge">#${escapeHtml(ord.order_number)}</div>`,
+            iconSize: [90, 48], iconAnchor: [45, 36]
           });
           inspectorMarkers.push(L.marker([lat, lng], { icon: rIcon }).addTo(inspectorMapInstance));
         });
@@ -1159,31 +961,14 @@
       }
 
       function addToCart(item, flavorsArray) {
-        if (!state.storeOpen) {
-          setToast(state.closedMessage + " — " + state.scheduleNote);
-          return;
-        }
+        if (!state.storeOpen) { setToast(state.closedMessage); return; }
         const validFlavors = flavorsArray.filter((fl) => isFlavorAvailable(fl));
-        if (item.requires_flavor && validFlavors.length === 0) {
-          setToast("Selected wing flavor is currently sold out.");
-          return;
-        }
+        if (item.requires_flavor && validFlavors.length === 0) { setToast("Selected flavor is sold out."); return; }
         const flavorString = item.requires_flavor ? validFlavors.join(", ") : "";
         const cartKey = item.sku + "::" + flavorString;
         const existing = state.cart.find((c) => c.cartKey === cartKey);
-        if (existing) {
-          existing.quantity = Math.min(99, existing.quantity + 1);
-        } else {
-          state.cart.push({
-            cartKey,
-            sku: item.sku,
-            name: item.name,
-            price: Number(item.price),
-            requires_flavor: Boolean(item.requires_flavor),
-            flavor: flavorString,
-            quantity: 1
-          });
-        }
+        if (existing) existing.quantity = Math.min(99, existing.quantity + 1);
+        else state.cart.push({ cartKey, sku: item.sku, name: item.name, price: Number(item.price), flavor: flavorString, quantity: 1 });
         state.flavorModalItem = null;
         state.pickedFlavors = [];
         setToast("Added " + item.name + (flavorString ? " (" + flavorString + ")" : ""));
@@ -1208,149 +993,79 @@
         return loc ? loc.fee : 0;
       }
 
-      function saveCustomerOrderToHistory(record) {
-        const existing = readJsonStorage(STORAGE_KEYS.ORDERS, []);
-        const filtered = existing.filter((x) => x.order_number !== record.order_number);
-        const updated = [record, ...filtered].slice(0, 30);
-        state.customerOrders = updated;
-        writeJsonStorage(STORAGE_KEYS.ORDERS, updated);
-      }
-
       async function handleCustomerCheckoutSubmit(e) {
         e.preventDefault();
         state.checkoutError = "";
-        if (!state.storeOpen) {
-          state.checkoutError = state.closedMessage + " — " + state.scheduleNote;
-          render();
-          return;
-        }
         const form = state.checkoutForm;
         const subtotal = getCartSubtotal();
+        if (!state.storeOpen) { state.checkoutError = state.closedMessage; render(); return; }
         if (state.cart.length === 0) { state.checkoutError = "Your cart is empty."; render(); return; }
-        if (!form.customerName.trim() || form.customerName.trim().length < 2) { state.checkoutError = "Please enter your name."; render(); return; }
-        if (!form.phone.trim() || form.phone.trim().length < 7) { state.checkoutError = "Please enter a valid contact number."; render(); return; }
-        if (form.orderType === "delivery") {
-          if (!form.deliveryLocation) { state.checkoutError = "Please select a delivery location."; render(); return; }
-          if (!form.deliveryAddress.trim() || form.deliveryAddress.trim().length < 8) { state.checkoutError = "Please enter your delivery address."; render(); return; }
+        if (!form.customerName.trim()) { state.checkoutError = "Please enter your name."; render(); return; }
+        if (form.phone.trim().length < 7) { state.checkoutError = "Please enter a valid contact number."; render(); return; }
+        if (form.orderType === "delivery" && form.deliveryAddress.trim().length < 6) {
+          state.checkoutError = "Please enter your delivery address."; render(); return;
         }
-        const selectedPmObj = state.paymentMethods[form.paymentMethod];
-        if (!selectedPmObj || !selectedPmObj.available) {
-          state.checkoutError = paymentLabel(form.paymentMethod) + " is currently unavailable.";
-          render();
-          return;
-        }
-        if (isElectronicMethod(form.paymentMethod) && !form.proofFile) {
-          state.checkoutError = "Please upload your " + paymentLabel(form.paymentMethod) + " payment screenshot before placing the order.";
-          render();
-          return;
-        }
-        if (isElectronicMethod(form.paymentMethod) && form.proofFile && form.proofFile.size > MAX_PROOF_BYTES) {
-          state.checkoutError = "Receipt image must be 10 MB or smaller.";
-          render();
-          return;
-        }
-        if (isElectronicMethod(form.paymentMethod) && !form.paymentReference.trim()) {
-          state.checkoutError = "Please enter your " + paymentLabel(form.paymentMethod) + " reference number.";
-          render();
-          return;
+        if (isElectronicMethod(form.paymentMethod) && (!form.proofFile || !form.paymentReference.trim())) {
+          state.checkoutError = "Please upload your payment screenshot and enter the reference number."; render(); return;
         }
 
         state.submittingOrder = true;
         render();
 
-        const payloadItems = state.cart.map((c) => ({ sku: c.sku, quantity: c.quantity, flavor: c.flavor || "" }));
-        const selectedMethod = form.paymentMethod;
-        const estFee = getEstimatedDeliveryFee();
-
         try {
-          if (supabaseClient && state.liveMode) {
-            const rpcParams = {
-              p_customer_name: form.customerName.trim(),
-              p_phone: form.phone.trim(),
-              p_order_type: form.orderType,
-              p_payment_method: selectedMethod,
-              p_items: payloadItems,
-              p_delivery_address: form.orderType === "delivery" ? form.deliveryAddress.trim() : null,
-              p_delivery_location: form.orderType === "delivery" ? form.deliveryLocation : null,
-              p_notes: form.notes.trim() || null,
-              p_payment_reference: isElectronicMethod(selectedMethod) ? form.paymentReference.trim() : null
-            };
+          const payloadItems = state.cart.map((c) => ({ sku: c.sku, quantity: c.quantity, flavor: c.flavor || "" }));
+          const selectedMethod = form.paymentMethod;
+          const rpcParams = {
+            p_customer_name: form.customerName.trim(),
+            p_phone: form.phone.trim(),
+            p_order_type: form.orderType,
+            p_payment_method: selectedMethod,
+            p_items: payloadItems,
+            p_delivery_address: form.orderType === "delivery" ? form.deliveryAddress.trim() : null,
+            p_delivery_location: form.orderType === "delivery" ? form.deliveryLocation : null,
+            p_notes: form.notes.trim() || null,
+            p_payment_reference: isElectronicMethod(selectedMethod) ? form.paymentReference.trim() : null
+          };
 
-            let orderNumber = "";
-            let trackingToken = "";
+          const { data: trackedRes, error: trackedErr } = await supabaseClient.rpc("submit_customer_order_with_tracking", rpcParams);
+          if (trackedErr) throw trackedErr;
+          const row = Array.isArray(trackedRes) ? trackedRes[0] : trackedRes;
+          const orderNumber = String(row?.order_number || "");
+          const trackingToken = String(row?.tracking_token || "");
 
-            const { data: trackedRes, error: trackedErr } = await supabaseClient.rpc("submit_customer_order_with_tracking", rpcParams);
-            if (!trackedErr && trackedRes) {
-              const row = Array.isArray(trackedRes) ? trackedRes[0] : trackedRes;
-              orderNumber = String(row?.order_number || "");
-              trackingToken = String(row?.tracking_token || "");
-            } else {
-              const { data: legacyRes, error: legacyErr } = await supabaseClient.rpc("submit_customer_order", {
-                p_customer_name: rpcParams.p_customer_name,
-                p_phone: rpcParams.p_phone,
-                p_order_type: rpcParams.p_order_type,
-                p_payment_method: rpcParams.p_payment_method,
-                p_items: rpcParams.p_items,
-                p_delivery_address: rpcParams.p_delivery_address,
-                p_delivery_location: rpcParams.p_delivery_location,
-                p_notes: rpcParams.p_notes
-              });
-              if (legacyErr) throw legacyErr;
-              const row = Array.isArray(legacyRes) ? legacyRes[0] : legacyRes;
-              orderNumber = row && row.order_number ? String(row.order_number) : "ORDER-" + Date.now();
-              trackingToken = row && row.tracking_token ? String(row.tracking_token) : "";
-            }
-
-            let uploadedProofPath = "";
-            let uploadedProofUrl = "";
-            if (form.proofFile && isElectronicMethod(selectedMethod)) {
-              const cleanName = (form.proofFile.name || "receipt.jpg").replace(/[^a-zA-Z0-9._-]/g, "_");
-              const folderPrefix = trackingToken || ("order-" + orderNumber);
-              const objectPath = folderPrefix + "/" + Date.now() + "-" + cleanName;
-              const { error: upErr } = await supabaseClient.storage
-                .from("payment-proofs")
-                .upload(objectPath, form.proofFile, { contentType: form.proofFile.type || "image/jpeg", upsert: false });
-              if (upErr) {
-                throw new Error("Receipt upload failed: " + upErr.message);
-              }
-              uploadedProofPath = objectPath;
-              const { data: pubData } = supabaseClient.storage.from("payment-proofs").getPublicUrl(objectPath);
-              uploadedProofUrl = pubData?.publicUrl || "";
-
-              if (trackingToken || orderNumber) {
-                await supabaseClient.rpc("customer_attach_payment_proof", {
-                  p_tracking_token: trackingToken || orderNumber,
-                  p_object_path: objectPath
-                });
-              }
-            }
-
-            const receipt = {
-              order_number: orderNumber,
-              tracking_token: trackingToken,
-              created_at: new Date().toISOString(),
-              order_type: form.orderType,
-              payment_method: selectedMethod,
-              payment_status: selectedMethod === "cash" ? "unpaid" : "pending",
-              payment_reference: isElectronicMethod(selectedMethod) ? form.paymentReference.trim() : "",
-              payment_proof_path: uploadedProofPath,
-              payment_proof_url: uploadedProofUrl,
-              food_subtotal: subtotal,
-              delivery_fee_estimate: form.orderType === "delivery" ? estFee : 0,
-              delivery_fee: form.orderType === "pickup" ? 0 : null,
-              delivery_fee_confirmed: form.orderType === "pickup",
-              final_total: form.orderType === "pickup" ? subtotal : null,
-              summary: state.cart.map((c) => c.quantity + "x " + c.name + (c.flavor ? " [" + c.flavor + "]" : "")).join(", ")
-            };
-
-            state.lastOrderReceipt = receipt;
-            saveCustomerOrderToHistory(receipt);
-            if (trackingToken || orderNumber) {
-              const lookupKey = trackingToken || orderNumber;
-              state.lookupTokenInput = lookupKey;
-              await fetchCustomerTracking(lookupKey);
-            }
+          let uploadedProofPath = "";
+          let uploadedProofUrl = "";
+          if (form.proofFile && isElectronicMethod(selectedMethod)) {
+            const cleanName = (form.proofFile.name || "receipt.jpg").replace(/[^a-zA-Z0-9._-]/g, "_");
+            const objectPath = `${trackingToken || "order-" + orderNumber}/${Date.now()}-${cleanName}`;
+            const { error: upErr } = await supabaseClient.storage.from("payment-proofs")
+              .upload(objectPath, form.proofFile, { contentType: form.proofFile.type || "image/jpeg", upsert: false });
+            if (upErr) throw new Error("Receipt upload failed: " + upErr.message);
+            uploadedProofPath = objectPath;
+            const { data: pubData } = supabaseClient.storage.from("payment-proofs").getPublicUrl(objectPath);
+            uploadedProofUrl = pubData?.publicUrl || "";
+            await supabaseClient.rpc("customer_attach_payment_proof", {
+              p_tracking_token: trackingToken || orderNumber,
+              p_object_path: objectPath
+            });
           }
+
+          const receipt = {
+            order_number: orderNumber,
+            tracking_token: trackingToken,
+            created_at: new Date().toISOString(),
+            order_type: form.orderType,
+            payment_method: selectedMethod,
+            payment_proof_path: uploadedProofPath,
+            payment_proof_url: uploadedProofUrl,
+            food_subtotal: subtotal,
+            delivery_fee_estimate: getEstimatedDeliveryFee(),
+            summary: state.cart.map((c) => `${c.quantity}x ${c.name}${c.flavor ? ` [${c.flavor}]` : ""}`).join(", ")
+          };
+
+          const updatedHist = [receipt, ...readJsonStorage(STORAGE_KEYS.ORDERS, []).filter((x) => x.order_number !== orderNumber)].slice(0, 30);
+          state.customerOrders = updatedHist;
+          writeJsonStorage(STORAGE_KEYS.ORDERS, updatedHist);
 
           state.cart = [];
           state.checkoutOpen = false;
@@ -1358,9 +1073,11 @@
           state.checkoutForm.notes = "";
           clearProofPreview();
           state.customerTab = "orders";
-          setToast("Order submitted! Saved to your Orders / Live Map.");
+          state.lookupTokenInput = trackingToken || orderNumber;
+          await fetchCustomerTracking(state.lookupTokenInput);
+          setToast("Order submitted! Tracking live.");
         } catch (err) {
-          state.checkoutError = err && err.message ? err.message : "Failed to submit order.";
+          state.checkoutError = err?.message || "Failed to submit order.";
         } finally {
           state.submittingOrder = false;
           render();
@@ -1374,19 +1091,17 @@
         state.trackingMessage = "";
         render();
         try {
-          if (supabaseClient && state.liveMode) {
-            const { data, error } = await supabaseClient.rpc("customer_order_tracking", { p_tracking_token: query });
-            if (error) throw error;
-            const row = Array.isArray(data) ? data[0] : data;
-            if (row) {
-              state.trackedOrderDetail = row;
-              if (row.order_number) subscribeCustomerOrderRealtime(row.order_number, query);
-            } else {
-              state.trackingMessage = "No order matched that tracking token or order number.";
-            }
+          const { data, error } = await supabaseClient.rpc("customer_order_tracking", { p_tracking_token: query });
+          if (error) throw error;
+          const row = Array.isArray(data) ? data[0] : data;
+          if (row) {
+            state.trackedOrderDetail = row;
+            if (row.order_number) subscribeCustomerOrderRealtime(row.order_number, query);
+          } else {
+            state.trackingMessage = "No order matched that tracking token or order number.";
           }
         } catch (err) {
-          state.trackingMessage = err && err.message ? err.message : "Could not look up order.";
+          state.trackingMessage = err?.message || "Could not look up order.";
         } finally {
           state.trackingLoading = false;
           render();
@@ -1396,11 +1111,6 @@
       async function staffLogin(e) {
         e.preventDefault();
         state.staffAuthError = "";
-        if (!supabaseClient || !state.liveMode) {
-          state.staffAuthError = "Supabase connection unavailable.";
-          render();
-          return;
-        }
         state.staffLoading = true;
         render();
         try {
@@ -1413,7 +1123,7 @@
           state.staffPassword = "";
           await verifyStaffRole();
         } catch (err) {
-          state.staffAuthError = err && err.message ? err.message : "Login failed.";
+          state.staffAuthError = err?.message || "Login failed.";
         } finally {
           state.staffLoading = false;
           render();
@@ -1424,164 +1134,95 @@
         stopRiderGpsTracking();
         destroyInspectorMap();
         destroyCustomerMap();
-        if (trackingChannel && supabaseClient) {
-          try { supabaseClient.removeChannel(trackingChannel); } catch (_e) {}
-          trackingChannel = null;
-        }
-        if (trackingPollTimer) {
-          clearInterval(trackingPollTimer);
-          trackingPollTimer = null;
-        }
+        if (staffPollTimer) { clearInterval(staffPollTimer); staffPollTimer = null; }
+        if (trackingPollTimer) { clearInterval(trackingPollTimer); trackingPollTimer = null; }
         if (supabaseClient && state.entryPortal === "cashier") {
           try { await supabaseClient.rpc("claim_cashier_slot", { p_release: true }); } catch (_e) {}
         }
-        if (staffRealtimeChannel && supabaseClient) {
-          try { supabaseClient.removeChannel(staffRealtimeChannel); } catch (_e) {}
-          staffRealtimeChannel = null;
-        }
-        if (supabaseClient) {
-          try { await supabaseClient.auth.signOut(); } catch (_e) {}
-        }
+        if (supabaseClient) { try { await supabaseClient.auth.signOut(); } catch (_e) {} }
         state.staffSession = null;
         state.staffRole = null;
-        state.cashierSlotNumber = null;
         render();
       }
 
       async function staffDecide(order, accept) {
         const draftVal = state.feeDrafts[order.order_number];
-        const parsedFee = draftVal !== undefined && draftVal !== "" ? Number(draftVal) : null;
-        if (supabaseClient && state.liveMode) {
-          try {
-            const { error } = await supabaseClient.rpc("staff_decide_order", {
-              p_order_number: String(order.order_number),
-              p_accept: accept,
-              p_delivery_fee: order.order_type === "delivery" ? parsedFee : 0,
-              p_items_available: accept
-            });
-            if (error) throw error;
-            await loadStaffOrders();
-            setToast(accept ? "Order confirmed." : "Order cancelled.");
-          } catch (err) {
-            setToast("Action failed: " + err.message);
-          }
+        const parsedFee = draftVal !== undefined && draftVal !== "" ? Number(draftVal) : Number(order.delivery_fee ?? order.delivery_fee_estimate ?? 0);
+        try {
+          const { error } = await supabaseClient.rpc("staff_decide_order", {
+            p_order_number: String(order.order_number),
+            p_accept: accept,
+            p_delivery_fee: String(order.order_type || "").toLowerCase() === "delivery" ? parsedFee : 0,
+            p_items_available: accept
+          });
+          if (error) throw error;
+          await loadStaffOrders();
+          setToast(accept ? `Order #${order.order_number} confirmed (Fee: ₱${parsedFee}).` : "Order rejected.");
+        } catch (err) {
+          setToast("Action failed: " + err.message);
         }
       }
 
       async function staffMarkPaid(order) {
-        if (!order || !supabaseClient || !state.liveMode) return;
-        const note = (state.rejectNoteDrafts[order.order_number] || "").trim();
         try {
-          const { error: rpcErr } = await supabaseClient.rpc("staff_mark_order_paid", {
-            p_order_number: String(order.order_number)
-          });
+          const { error: rpcErr } = await supabaseClient.rpc("staff_mark_order_paid", { p_order_number: String(order.order_number) });
           if (rpcErr) {
-            const { error: verifyErr } = await supabaseClient.rpc("staff_verify_payment", {
-              p_order_number: String(order.order_number),
-              p_verified: true,
-              p_note: note || null
-            });
+            const { error: verifyErr } = await supabaseClient.rpc("staff_verify_payment", { p_order_number: String(order.order_number), p_verified: true, p_note: null });
             if (verifyErr) throw verifyErr;
           }
           await loadStaffOrders();
-          setToast("Order #" + order.order_number + " marked as PAID!");
+          setToast(`Order #${order.order_number} marked PAID.`);
         } catch (err) {
-          setToast("Could not mark as paid: " + err.message);
+          setToast("Could not mark paid: " + err.message);
         }
       }
 
       async function staffVerifyPayment(order, approved) {
-        if (approved) {
-          await staffMarkPaid(order);
-          return;
-        }
+        if (approved) return staffMarkPaid(order);
         const note = (state.rejectNoteDrafts[order.order_number] || "").trim();
-        if (supabaseClient && state.liveMode) {
-          try {
-            const { error } = await supabaseClient.rpc("staff_verify_payment", {
-              p_order_number: String(order.order_number),
-              p_verified: false,
-              p_note: note || null
-            });
-            if (error) throw error;
-            await loadStaffOrders();
-            setToast("Electronic payment marked rejected.");
-          } catch (err) {
-            setToast("Verification failed: " + err.message);
-          }
+        try {
+          const { error } = await supabaseClient.rpc("staff_verify_payment", {
+            p_order_number: String(order.order_number), p_verified: false, p_note: note || null
+          });
+          if (error) throw error;
+          await loadStaffOrders();
+          setToast("Payment rejected.");
+        } catch (err) {
+          setToast("Failed: " + err.message);
         }
       }
 
       async function staffAdvanceStatus(order, nextStatus) {
         if (nextStatus !== "cancelled" && isElectronicMethod(order.payment_method) && !isOrderPaid(order)) {
-          setToast("Verify the customer's payment screenshot and tap 'Mark Paid' before advancing a GCash/MariBank order.");
+          setToast("Mark Paid first before advancing a GCash/MariBank order.");
           return;
         }
-
-        if (supabaseClient && state.liveMode) {
-          try {
-            const workflowMap = {
-              confirmed: "Confirmed",
-              preparing: "Preparing",
-              ready: "Ready",
-              completed: "Delivered",
-              cancelled: "Cancelled"
-            };
-            const wfStatus = workflowMap[nextStatus];
-            if (wfStatus) {
-              const { error } = await supabaseClient.rpc("staff_set_order_status", {
-                p_order_number: String(order.order_number),
-                p_status: wfStatus,
-                p_cash_collected: nextStatus === "completed" && order.payment_method === "cash"
-              });
-              if (error) throw error;
-            } else if (order.id) {
-              const { error } = await supabaseClient.rpc("staff_update_order_status", {
-                p_order_id: String(order.id),
-                p_status: nextStatus
-              });
-              if (error) throw error;
-            }
-            await loadStaffOrders();
-            setToast(
-              nextStatus === "ready" && order.order_type === "delivery"
-                ? "Marked Ready — automatically sent to Rider Portal!"
-                : "Order updated to " + nextStatus + "."
-            );
-          } catch (err) {
-            setToast("Status update failed: " + err.message);
-          }
+        const workflowMap = { confirmed: "Confirmed", preparing: "Preparing", ready: "Ready", completed: "Delivered", cancelled: "Cancelled" };
+        try {
+          const { error } = await supabaseClient.rpc("staff_set_order_status", {
+            p_order_number: String(order.order_number),
+            p_status: workflowMap[nextStatus] || nextStatus,
+            p_cash_collected: nextStatus === "completed" && String(order.payment_method || "").toLowerCase() === "cash"
+          });
+          if (error) throw error;
+          await loadStaffOrders();
+          setToast(nextStatus === "ready" && String(order.order_type || "").toLowerCase() === "delivery"
+            ? "Sent to Rider Portal!"
+            : `Order updated to ${nextStatus}.`);
+        } catch (err) {
+          setToast("Status update failed: " + err.message);
         }
-      }
-
-      async function staffToggleStock(sku, nextAvail) {
-        if (supabaseClient && state.liveMode) {
-          try {
-            const { error } = await supabaseClient.rpc("staff_update_product_availability", {
-              p_sku: sku,
-              p_available: nextAvail
-            });
-            if (error) throw error;
-          } catch (err) {
-            setToast("Could not update stock: " + err.message);
-            return;
-          }
-        }
-        state.menu = state.menu.map((m) => (m.sku === sku ? { ...m, available: nextAvail } : m));
-        setToast("Updated stock for " + sku);
       }
 
       function render() {
         const root = document.getElementById("app");
         if (!root) return;
-
         destroyInspectorMap();
 
         const filteredMenu = state.menu.filter((item) => {
           const matchesCat = state.selectedCategory === "All" || item.category === state.selectedCategory;
           const q = state.searchQuery.trim().toLowerCase();
-          const matchesSearch = !q || item.name.toLowerCase().includes(q) || item.category.toLowerCase().includes(q) || item.sku.toLowerCase().includes(q);
-          return matchesCat && matchesSearch;
+          return matchesCat && (!q || item.name.toLowerCase().includes(q) || item.category.toLowerCase().includes(q) || item.sku.toLowerCase().includes(q));
         });
 
         const cartCount = state.cart.reduce((s, i) => s + i.quantity, 0);
@@ -1589,26 +1230,26 @@
         const estFee = getEstimatedDeliveryFee();
 
         const activeStaffOrders = state.staffOrders.filter((o) => !isHistoryStatus(o.status));
-        const riderActiveDeliveries = state.staffOrders.filter(
-          (o) =>
-            o.order_type === "delivery" &&
-            !isHistoryStatus(o.status) &&
-            (["ready", "out_for_delivery", "on the way", "rider assigned"].includes(String(o.status || "").toLowerCase()) ||
-              ["received", "on_the_way"].includes(String(o.rider_status || "").toLowerCase()))
-        );
+        const riderActiveDeliveries = state.staffOrders.filter((o) => {
+          const isDeliv = String(o.order_type || "").toLowerCase() === "delivery";
+          const st = String(o.status || "").toLowerCase();
+          const rs = String(o.rider_status || "").toLowerCase();
+          return isDeliv && !isHistoryStatus(o.status) &&
+            (["ready", "out_for_delivery", "on the way", "rider assigned"].includes(st) ||
+              ["received", "on_the_way", "on the way"].includes(rs));
+        });
 
         const historyStaffOrders = state.staffOrders.filter((o) => {
           if (!isHistoryStatus(o.status)) return false;
-          const sFilter = state.historyStatusFilter;
-          if (sFilter !== "all") {
+          if (state.historyStatusFilter !== "all") {
             const norm = String(o.status).toLowerCase();
-            if (sFilter === "completed" && !["completed", "delivered"].includes(norm)) return false;
-            if (sFilter === "cancelled" && !["cancelled", "canceled"].includes(norm)) return false;
+            if (state.historyStatusFilter === "completed" && !["completed", "delivered"].includes(norm)) return false;
+            if (state.historyStatusFilter === "cancelled" && !["cancelled", "canceled"].includes(norm)) return false;
           }
-          if (state.historyPaymentFilter !== "all" && o.payment_method !== state.historyPaymentFilter) return false;
+          if (state.historyPaymentFilter !== "all" && String(o.payment_method || "").toLowerCase() !== state.historyPaymentFilter) return false;
           const hq = state.historySearch.trim().toLowerCase();
           if (hq) {
-            const hay = [o.order_number, o.customer_name, o.phone, o.payment_reference, o.payment_ref].filter(Boolean).join(" ").toLowerCase();
+            const hay = [o.order_number, o.customer_name, o.phone, o.payment_reference].filter(Boolean).join(" ").toLowerCase();
             if (!hay.includes(hq)) return false;
           }
           return true;
@@ -1631,7 +1272,6 @@
                   ${!isCustomerPortal ? `<span class="ml-2 text-xs px-2 py-0.5 rounded bg-stone-800 text-amber-300 uppercase">${escapeHtml(portalBadgeLabel)}</span>` : ""}
                 </h1>
               </div>
-
               ${!isCustomerPortal && state.staffSession ? `
                 <div class="flex items-center gap-2">
                   <button id="btn-staff-refresh" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-stone-200">Refresh</button>
@@ -1639,17 +1279,12 @@
                 </div>
               ` : ""}
             </div>
-
             ${isCustomerPortal ? `
               <div class="max-w-3xl mx-auto px-4 pb-2 flex gap-2">
-                <button id="tab-cust-menu" class="tap-target flex-1 rounded-lg text-sm font-bold ${
-                  state.customerTab === "menu" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
-                }">
+                <button id="tab-cust-menu" class="tap-target flex-1 rounded-lg text-sm font-bold ${state.customerTab === "menu" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"}">
                   Menu (${state.menu.length})
                 </button>
-                <button id="tab-cust-orders" class="tap-target flex-1 rounded-lg text-sm font-bold ${
-                  state.customerTab === "orders" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
-                }">
+                <button id="tab-cust-orders" class="tap-target flex-1 rounded-lg text-sm font-bold ${state.customerTab === "orders" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"}">
                   Orders / Live Map (${state.customerOrders.length})
                 </button>
               </div>
@@ -1658,9 +1293,7 @@
 
           ${state.toastMessage ? `
             <div class="max-w-3xl mx-auto px-4 pt-3">
-              <div class="rounded-xl bg-amber-500 text-stone-950 font-semibold text-sm px-4 py-2.5 shadow">
-                ${escapeHtml(state.toastMessage)}
-              </div>
+              <div class="rounded-xl bg-amber-500 text-stone-950 font-semibold text-sm px-4 py-2.5 shadow">${escapeHtml(state.toastMessage)}</div>
             </div>
           ` : ""}
 
@@ -1671,8 +1304,8 @@
           </main>
 
           ${isCustomerPortal && state.storeOpen && state.customerTab === "menu" && cartCount > 0 && !state.checkoutOpen ? `
-            <div class="fixed bottom-0 inset-x-0 z-30 bg-[#181512]/95 border-t border-amber-500/40 backdrop-blur">
-              <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+            <div class="fixed bottom-0 inset-x-0 z-30 bg-[#181512]/95 border-t border-amber-500/40 backdrop-blur safe-bottom">
+              <div class="max-w-3xl mx-auto px-4 pt-3 flex items-center justify-between gap-3">
                 <div>
                   <div class="text-xs text-stone-400">${cartCount} item(s) • Food Subtotal</div>
                   <div class="text-lg font-extrabold text-amber-400">${formatPeso(subtotal)}</div>
@@ -1689,191 +1322,53 @@
         `;
 
         bindEvents();
-        if (isCustomerPortal && state.customerTab === "orders") {
-          mountOrUpdateCustomerMap();
-        } else {
-          destroyCustomerMap();
-        }
-        if (state.entryPortal === "manager" && state.staffRole === "manager") {
-          mountOrUpdateInspectorMap(riderActiveDeliveries);
-        }
+        if (isCustomerPortal && state.customerTab === "orders") mountOrUpdateCustomerMap();
+        else destroyCustomerMap();
+        if (state.entryPortal === "manager" && state.staffRole === "manager") mountOrUpdateInspectorMap(riderActiveDeliveries);
       }
 
-      function renderSeparatedStaffPortal(activeStaffOrders, riderActiveDeliveries, historyStaffOrders) {
+      function renderSeparatedStaffPortal(activeOrders, riderDeliveries, historyOrders) {
         if (!state.staffSession) {
-          const titles = {
-            rider: "🛵 THC Rider Sign In",
-            cashier: "🧾 THC Cashier Sign In",
-            manager: "👑 THC Manager Inspector Sign In"
-          };
-          const descs = {
-            rider: "Sign in on this page to act as a Rider (accept Ready deliveries & share live GPS).",
-            cashier: "Sign in on this page to act as Cashier 1 (first login) or Cashier 2 (second login).",
-            manager: "Sign in as Manager to inspect live rider locations, orders on the way, and pending cashier orders."
-          };
-
+          const titles = { rider: "🛵 THC Rider Sign In", cashier: "🧾 THC Cashier Sign In", manager: "👑 THC Manager Sign In" };
           return `
             <form id="form-staff-login" class="rounded-2xl bg-stone-900 border border-amber-500/40 p-5 space-y-4 max-w-md mx-auto">
-              <div>
-                <h2 class="text-lg font-extrabold text-white">${titles[state.entryPortal]}</h2>
-                <p class="text-xs text-stone-400 mt-1">${descs[state.entryPortal]}</p>
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-stone-300 mb-1">Email</label>
-                <input id="input-staff-email" type="email" required value="${escapeHtml(state.staffEmail)}" placeholder="staff@thc.local"
-                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-stone-300 mb-1">Password</label>
-                <input id="input-staff-password" type="password" required value="${escapeHtml(state.staffPassword)}" placeholder="••••••••"
-                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
-              </div>
+              <h2 class="text-lg font-extrabold text-white">${titles[state.entryPortal]}</h2>
+              <input id="input-staff-email" type="email" required value="${escapeHtml(state.staffEmail)}" placeholder="Email"
+                class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
+              <input id="input-staff-password" type="password" required value="${escapeHtml(state.staffPassword)}" placeholder="Password"
+                class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
               ${state.staffAuthError ? `<p class="text-xs text-rose-400 font-semibold">${escapeHtml(state.staffAuthError)}</p>` : ""}
-              <button type="submit" ${state.staffLoading ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-sm">
+              <button type="submit" ${state.staffLoading ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 text-stone-950 font-extrabold text-sm">
                 ${state.staffLoading ? "Signing in..." : "Sign In"}
               </button>
             </form>
           `;
         }
-
-        if (!["manager", "cashier", "rider"].includes(state.staffRole)) {
-          return `
-            <div class="rounded-2xl bg-rose-950/40 border border-rose-700/60 p-5 space-y-3 max-w-md mx-auto">
-              <h2 class="text-lg font-extrabold text-rose-200">Access Denied</h2>
-              <p class="text-xs text-rose-200/80">Your account is not registered in <code>staff_roles</code>.</p>
-              <button id="btn-staff-logout" class="tap-target px-4 rounded-xl bg-stone-800 text-white font-bold text-xs">Sign Out</button>
-            </div>
-          `;
-        }
-
-        if (state.entryPortal === "rider") {
-          return renderRiderView(riderActiveDeliveries, historyStaffOrders);
-        }
-
-        if (state.entryPortal === "cashier") {
-          if (state.staffRole === "rider") {
-            return `
-              <div class="rounded-2xl bg-rose-950/40 border border-rose-700/60 p-5 space-y-3 max-w-md mx-auto">
-                <h2 class="text-lg font-extrabold text-rose-200">Cashier Access Only</h2>
-                <p class="text-xs text-rose-200/80">Rider accounts must use <code>?page=rider</code>.</p>
-                <div class="flex gap-2">
-                  <a href="?page=rider" class="tap-target inline-flex items-center px-4 rounded-xl bg-sky-400 text-stone-950 font-extrabold text-xs">Open Rider Login</a>
-                  <button id="btn-staff-logout" class="tap-target px-4 rounded-xl bg-stone-800 text-white font-bold text-xs">Sign Out</button>
-                </div>
-              </div>
-            `;
-          }
-          return renderCashierView(activeStaffOrders, historyStaffOrders);
-        }
-
-        if (state.entryPortal === "manager") {
-          if (state.staffRole !== "manager") {
-            return `
-              <div class="rounded-2xl bg-rose-950/40 border border-rose-700/60 p-5 space-y-3 max-w-md mx-auto">
-                <h2 class="text-lg font-extrabold text-rose-200">Manager Inspector Only</h2>
-                <p class="text-xs text-rose-200/80">Only Manager accounts can inspect the fleet and cashier queues.</p>
-                <button id="btn-staff-logout" class="tap-target px-4 rounded-xl bg-stone-800 text-white font-bold text-xs">Sign Out</button>
-              </div>
-            `;
-          }
-          return renderManagerInspectorView(activeStaffOrders, riderActiveDeliveries, historyStaffOrders);
-        }
-
-        return "";
+        if (state.entryPortal === "rider") return renderRiderView(riderDeliveries, historyOrders);
+        if (state.entryPortal === "manager" && state.staffRole === "manager") return renderManagerInspectorView(activeOrders, riderDeliveries, historyOrders);
+        return renderCashierView(activeOrders, historyOrders);
       }
 
       function renderManagerInspectorView(activeOrders, riderDeliveries, historyOrders) {
-        const cashierPendingOrders = activeOrders.filter((o) =>
-          ["pending", "Received", "confirmed", "preparing"].includes(String(o.status || ""))
-        );
-        const readyAndOnWayOrders = activeOrders.filter((o) =>
-          ["ready", "out_for_delivery", "on the way", "rider assigned"].includes(String(o.status || "").toLowerCase())
-        );
-
-        const c1 = state.activeCashierSlots.find((s) => s.slot === 1);
-        const c2 = state.activeCashierSlots.find((s) => s.slot === 2);
-
         return `
           <div class="space-y-4">
-            <div class="rounded-2xl bg-stone-900 border border-purple-500/40 p-4 space-y-2.5">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-extrabold text-purple-300 uppercase tracking-wide">👑 Manager Live Inspection (${escapeHtml(state.staffSession.user.email)})</span>
-                <span class="text-[11px] text-emerald-400 font-bold">● Live Sync</span>
-              </div>
-              <div class="grid grid-cols-2 gap-2 text-xs">
-                <div class="rounded-xl bg-stone-950 border border-stone-800 p-2.5">
-                  <div class="text-stone-400 text-[11px]">Cashier 1 (First Login)</div>
-                  <div class="font-bold text-amber-300 truncate">${c1 ? escapeHtml(c1.email) : "Offline"}</div>
-                </div>
-                <div class="rounded-xl bg-stone-950 border border-stone-800 p-2.5">
-                  <div class="text-stone-400 text-[11px]">Cashier 2 (Second Login)</div>
-                  <div class="font-bold text-amber-300 truncate">${c2 ? escapeHtml(c2.email) : "Offline"}</div>
-                </div>
-              </div>
-            </div>
-
             <div class="grid grid-cols-3 gap-2 text-center">
               <div class="rounded-2xl bg-stone-900 border border-amber-500/30 p-3">
-                <div class="text-xl font-extrabold text-amber-400">${cashierPendingOrders.length}</div>
-                <div class="text-[11px] text-stone-400 font-semibold">Cashier Pending</div>
+                <div class="text-xl font-extrabold text-amber-400">${activeOrders.length}</div>
+                <div class="text-[11px] text-stone-400 font-semibold">Active</div>
               </div>
               <div class="rounded-2xl bg-stone-900 border border-sky-500/30 p-3">
-                <div class="text-xl font-extrabold text-sky-400">${readyAndOnWayOrders.length}</div>
-                <div class="text-[11px] text-stone-400 font-semibold">Ready / On Way</div>
+                <div class="text-xl font-extrabold text-sky-400">${riderDeliveries.length}</div>
+                <div class="text-[11px] text-stone-400 font-semibold">On Delivery</div>
               </div>
               <div class="rounded-2xl bg-stone-900 border border-emerald-500/30 p-3">
                 <div class="text-xl font-extrabold text-emerald-400">${historyOrders.length}</div>
                 <div class="text-[11px] text-stone-400 font-semibold">History</div>
               </div>
             </div>
-
             <section class="rounded-2xl bg-stone-900 border border-purple-500/40 p-4 space-y-2.5">
-              <div class="flex items-center justify-between">
-                <h2 class="text-sm font-extrabold text-purple-300 uppercase tracking-wide">🛵 Live Rider Location Map</h2>
-                <span class="text-[11px] text-stone-400">${riderDeliveries.length} active rider(s)</span>
-              </div>
+              <h2 class="text-sm font-extrabold text-purple-300 uppercase">🛵 Live Rider Map</h2>
               <div id="manager-inspector-map" class="w-full h-64 rounded-xl overflow-hidden border border-stone-800 z-10"></div>
-            </section>
-
-            <section class="rounded-2xl bg-stone-900 border border-sky-500/30 p-4 space-y-2.5">
-              <h3 class="text-sm font-extrabold text-sky-300 uppercase">Orders Ready / On The Way (${readyAndOnWayOrders.length})</h3>
-              ${readyAndOnWayOrders.length === 0 ? `
-                <p class="text-xs text-stone-400">No orders currently waiting for rider or on the way.</p>
-              ` : `
-                <div class="space-y-2">
-                  ${readyAndOnWayOrders.map((ord) => `
-                    <div class="rounded-xl bg-stone-950 border border-stone-800 p-3 text-xs space-y-1">
-                      <div class="flex justify-between font-extrabold">
-                        <span class="text-white">#${escapeHtml(ord.order_number)} • ${escapeHtml(ord.customer_name)} (${escapeHtml(ord.delivery_location || "Pickup")})</span>
-                        <span class="text-sky-300 uppercase">${escapeHtml(ord.rider_status || ord.status)}</span>
-                      </div>
-                      <div class="text-stone-400">
-                        Rider: <strong class="text-amber-300">${escapeHtml(ord.rider_email || "Waiting for rider")}</strong>
-                        ${ord.rider_updated_at ? " • GPS ping " + new Date(ord.rider_updated_at).toLocaleTimeString() : ""}
-                      </div>
-                    </div>
-                  `).join("")}
-                </div>
-              `}
-            </section>
-
-            <section class="rounded-2xl bg-stone-900 border border-amber-500/30 p-4 space-y-2.5">
-              <h3 class="text-sm font-extrabold text-amber-300 uppercase">Cashier Orders Pending (${cashierPendingOrders.length})</h3>
-              ${cashierPendingOrders.length === 0 ? `
-                <p class="text-xs text-stone-400">No pending orders in the cashier queue.</p>
-              ` : `
-                <div class="space-y-2">
-                  ${cashierPendingOrders.map((ord) => `
-                    <div class="rounded-xl bg-stone-950 border border-stone-800 p-3 text-xs flex justify-between items-center gap-2">
-                      <div>
-                        <div class="font-extrabold text-white">#${escapeHtml(ord.order_number)} • ${escapeHtml(ord.customer_name)} (${escapeHtml(String(ord.order_type || "").toUpperCase())})</div>
-                        <div class="text-stone-400">${escapeHtml((ord.items || []).map((i) => i.quantity + "x " + i.product_name).join(", "))}</div>
-                      </div>
-                      <span class="px-2.5 py-1 rounded-full text-[11px] font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(ord.status)}</span>
-                    </div>
-                  `).join("")}
-                </div>
-              `}
             </section>
           </div>
         `;
@@ -1881,139 +1376,46 @@
 
       function renderCustomerView(filteredMenu) {
         if (state.customerTab === "orders") {
-          const activeTracked = state.trackedOrderDetail;
-          const isDeliveryTracked = activeTracked && activeTracked.order_type === "delivery";
-          const oStat = String(activeTracked?.status || "").toLowerCase();
-          const rStat = String(activeTracked?.rider_status || "").toLowerCase();
-          const hasLiveCoords = activeTracked && hasValidCoords(activeTracked.rider_lat, activeTracked.rider_lng);
-
-          let grabStep = 1;
-          if (["confirmed", "preparing"].includes(oStat)) grabStep = 2;
-          if (oStat === "ready" && (!rStat || rStat === "unassigned" || rStat === "received")) grabStep = 3;
-          if (["out_for_delivery", "on the way", "rider assigned"].includes(oStat) || ["on_the_way", "on the way"].includes(rStat)) grabStep = 4;
-          if (["completed", "delivered"].includes(oStat) || rStat === "done") grabStep = 5;
-
-          const grabSteps = [
-            { step: 1, label: "Order Placed" },
-            { step: 2, label: "Preparing" },
-            { step: 3, label: isDeliveryTracked ? "Food Ready for Delivery" : "Ready for Pickup" },
-            { step: 4, label: isDeliveryTracked ? "Rider Incoming" : "Collected" },
-            { step: 5, label: "Delivered" }
-          ];
-
-          const mapStageLabel = rStat === "done" || ["completed", "delivered"].includes(oStat)
-            ? "Arrived / Delivered"
-            : (rStat === "on_the_way" || ["out_for_delivery", "on the way", "rider assigned"].includes(oStat))
-              ? "Rider Incoming"
-              : rStat === "received"
-                ? "Rider Picked Up Food"
-                : oStat === "ready"
-                  ? "Food Ready • Assigning Rider"
-                  : "Preparing Food";
-
+          const ord = state.trackedOrderDetail;
+          const isDeliv = ord && String(ord.order_type || "").toLowerCase() === "delivery";
           return `
             <div class="space-y-4">
               <section class="rounded-2xl bg-stone-900/90 border border-stone-800 p-4 space-y-3">
                 <h2 class="text-base font-extrabold text-white">Track Order & Live Rider</h2>
-                <p class="text-xs text-stone-400">Enter your tracking token or order number to see if your food is ready and watch your rider incoming.</p>
                 <div class="flex gap-2">
                   <input id="input-lookup-token" type="text" value="${escapeHtml(state.lookupTokenInput)}" placeholder="Tracking token or order #"
-                    class="tap-target flex-1 rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white focus:outline-none focus:border-amber-400" />
-                  <button id="btn-lookup-order" class="tap-target px-4 rounded-xl bg-amber-500 text-stone-950 font-bold text-sm">
-                    Track
-                  </button>
+                    class="tap-target flex-1 rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
+                  <button id="btn-lookup-order" class="tap-target px-4 rounded-xl bg-amber-500 text-stone-950 font-bold text-sm">Track</button>
                 </div>
-                ${state.trackingLoading ? `<p class="text-xs text-amber-300">Checking order status...</p>` : ""}
                 ${state.trackingMessage ? `<p class="text-xs text-rose-300">${escapeHtml(state.trackingMessage)}</p>` : ""}
               </section>
-
-              ${state.customerRiderAlert ? `
-                <div class="rounded-2xl bg-sky-950/90 border border-sky-400/60 p-3.5 text-sm font-bold text-sky-100 flex items-center justify-between gap-2">
-                  <span>${escapeHtml(state.customerRiderAlert)}</span>
-                  <button id="btn-dismiss-rider-alert" class="text-xs underline text-sky-300 shrink-0">Dismiss</button>
-                </div>
-              ` : ""}
-
-              ${activeTracked ? `
+              ${ord ? `
                 <section class="rounded-2xl bg-stone-900/90 border border-amber-500/30 p-4 space-y-3">
-                  <div class="flex items-center justify-between gap-2">
-                    <div>
-                      <div class="text-xs text-stone-400">Order #${escapeHtml(activeTracked.order_number)}</div>
-                      <h3 class="text-base font-extrabold text-white">
-                        ${grabStep === 5
-                          ? "Delivered"
-                          : grabStep === 4
-                            ? "🛵 Rider Incoming (On the Way)"
-                            : grabStep === 3
-                              ? "🍔 Food is Ready for Delivery!"
-                              : grabStep === 2
-                                ? "👨‍🍳 Kitchen is Preparing Your Food"
-                                : "Order Received by Cashier"}
-                      </h3>
-                    </div>
-                    <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(activeTracked.status)}">
-                      ${escapeHtml(activeTracked.status)}
-                    </span>
+                  <div class="flex justify-between items-center">
+                    <span class="font-extrabold text-white">#${escapeHtml(ord.order_number)}</span>
+                    <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(ord.status)}</span>
                   </div>
-
-                  <div class="grid grid-cols-5 gap-1 pt-1">
-                    ${grabSteps.map((s) => `
-                      <div class="space-y-1">
-                        <div class="h-2 rounded-full ${grabStep >= s.step ? "bg-emerald-400" : "bg-stone-800"}"></div>
-                        <div class="text-[10px] leading-tight font-bold ${grabStep >= s.step ? "text-emerald-300" : "text-stone-500"}">${s.label}</div>
-                      </div>
-                    `).join("")}
-                  </div>
-
-                  ${isDeliveryTracked ? `
-                    <div class="rounded-xl bg-stone-950 border border-sky-500/40 p-3 space-y-2">
-                      <div class="flex items-center justify-between text-xs">
-                        <span class="font-extrabold text-sky-300 uppercase tracking-wide">🛵 Live Rider Map</span>
-                        <span class="font-bold text-amber-300">${escapeHtml(mapStageLabel)}</span>
-                      </div>
-                      <div id="customer-rider-map" class="w-full h-64 rounded-xl overflow-hidden border border-stone-800 z-10"></div>
-                      <div class="text-[11px] text-stone-400 flex justify-between gap-2">
-                        <span>${hasLiveCoords ? `🛵 ${Number(activeTracked.rider_lat).toFixed(5)}, ${Number(activeTracked.rider_lng).toFixed(5)}` : `🛵 Fallback (${DEFAULT_MAP_CENTER[0]}, ${DEFAULT_MAP_CENTER[1]})`}</span>
-                        <span>${activeTracked.rider_updated_at ? "Ping " + new Date(activeTracked.rider_updated_at).toLocaleTimeString() : (hasLiveCoords ? "Live coords" : "Awaiting GPS ping")}</span>
-                      </div>
+                  ${isDeliv ? `
+                    <div id="customer-rider-map" class="w-full h-64 rounded-xl overflow-hidden border border-stone-800 z-10"></div>
+                    <div class="text-[11px] text-stone-400 flex justify-between">
+                      <span>${hasValidCoords(ord.rider_lat, ord.rider_lng) ? `🛵 ${Number(ord.rider_lat).toFixed(5)}, ${Number(ord.rider_lng).toFixed(5)}` : "Awaiting GPS ping"}</span>
+                      <span>${ord.rider_updated_at ? new Date(ord.rider_updated_at).toLocaleTimeString() : ""}</span>
                     </div>
                   ` : ""}
-
-                  <div class="grid grid-cols-2 gap-2 text-xs bg-stone-950/80 p-3 rounded-xl border border-stone-800">
-                    <div><span class="text-stone-400">Type:</span> <strong class="uppercase text-white">${escapeHtml(activeTracked.order_type || "—")}</strong></div>
-                    <div><span class="text-stone-400">Payment:</span> <strong class="text-white">${escapeHtml(paymentLabel(activeTracked.payment_method))} (${escapeHtml(activeTracked.payment_status || "pending")})</strong></div>
-                    <div>
-                      <span class="text-stone-400">Delivery Fee:</span>
-                      <strong class="text-white">${activeTracked.delivery_fee_confirmed ? formatPeso(activeTracked.delivery_fee) : "Est. " + formatPeso(activeTracked.delivery_fee_estimate) + " (Unconfirmed)"}</strong>
-                    </div>
-                    <div>
-                      <span class="text-stone-400">Final Total:</span>
-                      <strong class="text-amber-300">${activeTracked.delivery_fee_confirmed && activeTracked.final_total !== null ? formatPeso(activeTracked.final_total) : "Awaiting confirmation"}</strong>
-                    </div>
-                  </div>
                 </section>
               ` : ""}
-
-              <section class="rounded-2xl bg-stone-900/90 border border-stone-800 p-4 space-y-3">
-                <h3 class="text-base font-extrabold text-white">Your Saved Order History</h3>
-                ${state.customerOrders.length === 0 ? `
-                  <p class="text-sm text-stone-400">No orders placed on this device yet.</p>
-                ` : `
-                  <div class="space-y-2.5">
-                    ${state.customerOrders.map((ord) => `
-                      <div class="rounded-xl bg-stone-950 border border-stone-800 p-3 flex items-center justify-between gap-3">
-                        <div class="min-w-0">
-                          <div class="font-bold text-sm text-white">#${escapeHtml(ord.order_number)} • <span class="text-amber-300">${escapeHtml(paymentLabel(ord.payment_method))}</span></div>
-                          <div class="text-xs text-stone-400 truncate">${escapeHtml(ord.summary || "THC Burger Project PH order")}</div>
-                          <div class="text-[11px] text-stone-500">${new Date(ord.created_at).toLocaleString()}</div>
-                        </div>
-                        <button data-select-token="${escapeHtml(ord.tracking_token || ord.order_number)}" class="btn-select-history tap-target px-3 rounded-lg bg-stone-800 hover:bg-stone-700 text-amber-300 text-xs font-bold shrink-0">
-                          Track / View
-                        </button>
+              <section class="rounded-2xl bg-stone-900/90 border border-stone-800 p-4 space-y-2.5">
+                <h3 class="text-base font-extrabold text-white">Your Orders</h3>
+                ${state.customerOrders.length === 0 ? `<p class="text-sm text-stone-400">No orders on this device yet.</p>` :
+                  state.customerOrders.map((o) => `
+                    <div class="rounded-xl bg-stone-950 border border-stone-800 p-3 flex items-center justify-between gap-2">
+                      <div class="min-w-0">
+                        <div class="font-bold text-sm text-white">#${escapeHtml(o.order_number)}</div>
+                        <div class="text-xs text-stone-400 truncate">${escapeHtml(o.summary || "")}</div>
                       </div>
-                    `).join("")}
-                  </div>
-                `}
+                      <button data-select-token="${escapeHtml(o.tracking_token || o.order_number)}" class="btn-select-history tap-target px-3 rounded-lg bg-stone-800 text-amber-300 text-xs font-bold">Track</button>
+                    </div>
+                  `).join("")}
               </section>
             </div>
           `;
@@ -2021,212 +1423,95 @@
 
         if (!state.storeOpen) {
           return `
-            <div class="rounded-2xl bg-stone-900/95 border border-rose-500/40 p-7 text-center space-y-4">
-              <div class="inline-block px-3 py-1 rounded-full bg-rose-950 text-rose-300 border border-rose-800/60 text-xs font-extrabold uppercase tracking-wider">
-                Store Closed
-              </div>
-              <h2 class="text-2xl font-extrabold text-white">${escapeHtml(state.closedMessage || "We are closed for now")}</h2>
-              <p class="text-sm text-amber-300 font-semibold">${escapeHtml(state.scheduleNote || "We are open at 4pm up 2am and close Saturday.")}</p>
-              <div class="pt-2 flex flex-wrap justify-center gap-2">
-                <button id="btn-go-orders-closed" class="tap-target px-4 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 text-xs font-bold">
-                  Check Existing Order
-                </button>
-                <a href="${escapeHtml(state.messengerUrl || DEFAULT_MESSENGER_URL)}" target="_blank" rel="noopener noreferrer"
-                  class="tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-extrabold flex items-center">
-                  Message Cashier
-                </a>
-              </div>
+            <div class="rounded-2xl bg-stone-900 border border-rose-500/40 p-7 text-center space-y-3">
+              <h2 class="text-2xl font-extrabold text-white">${escapeHtml(state.closedMessage)}</h2>
+              <p class="text-sm text-amber-300">${escapeHtml(state.scheduleNote)}</p>
             </div>
           `;
         }
 
         return `
           <div class="space-y-4">
-            <div class="flex flex-col sm:flex-row gap-2">
-              <input id="input-menu-search" type="search" value="${escapeHtml(state.searchQuery)}" placeholder="Search burgers, wings, silog, ricemeal, wombo..."
-                class="tap-target flex-1 rounded-xl bg-stone-900 border border-stone-700 px-3.5 text-sm text-white placeholder-stone-500 focus:outline-none focus:border-amber-400" />
-              <a href="${escapeHtml(state.messengerUrl || DEFAULT_MESSENGER_URL)}" target="_blank" rel="noopener noreferrer"
-                class="tap-target px-4 rounded-xl bg-stone-800 hover:bg-stone-700 border border-amber-500/40 text-amber-300 font-bold text-sm flex items-center justify-center shrink-0">
-                Message Cashier Instead
-              </a>
-            </div>
-
-            <div class="flex gap-2 overflow-x-auto pb-1">
+            <input id="input-menu-search" type="search" value="${escapeHtml(state.searchQuery)}" placeholder="Search burgers, wings, silog, wombo..."
+              class="tap-target w-full rounded-xl bg-stone-900 border border-stone-700 px-3.5 text-sm text-white" />
+            <div class="flex gap-2 overflow-x-auto pb-1 scroll-smooth-ios">
               ${CATEGORIES.map((cat) => `
                 <button data-cat="${escapeHtml(cat)}" class="btn-category tap-target px-3.5 rounded-full text-xs font-bold whitespace-nowrap border ${
-                  state.selectedCategory === cat
-                    ? "bg-amber-500 text-stone-950 border-amber-400"
-                    : "bg-stone-900 text-stone-300 border-stone-800"
-                }">
-                  ${escapeHtml(cat)}
-                </button>
+                  state.selectedCategory === cat ? "bg-amber-500 text-stone-950 border-amber-400" : "bg-stone-900 text-stone-300 border-stone-800"
+                }">${escapeHtml(cat)}</button>
               `).join("")}
             </div>
-
-            ${filteredMenu.length === 0 ? `
-              <div class="rounded-2xl bg-stone-900 border border-stone-800 p-8 text-center text-stone-400 text-sm">
-                No menu items match your filter.
-              </div>
-            ` : `
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                ${filteredMenu.map((item) => {
-                  const inCartQty = state.cart
-                    .filter((c) => c.sku === item.sku)
-                    .reduce((s, c) => s + c.quantity, 0);
-                  return `
-                    <div class="rounded-2xl bg-stone-900/95 border ${item.available ? "border-stone-800" : "border-stone-800/50 opacity-60"} p-4 flex flex-col justify-between gap-3">
-                      <div>
-                        <div class="flex items-start justify-between gap-2">
-                          <span class="text-[11px] font-bold uppercase tracking-wide text-amber-400">${escapeHtml(item.category)}</span>
-                          ${item.available
-                            ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-800/60 font-semibold">Available</span>`
-                            : `<span class="text-[11px] px-2 py-0.5 rounded-full bg-rose-950 text-rose-300 border border-rose-800/60 font-semibold">Sold Out</span>`
-                          }
-                        </div>
-                        <h3 class="text-base font-extrabold text-white mt-1">${escapeHtml(item.name)}</h3>
-                        <p class="text-xs text-stone-400 mt-0.5">${escapeHtml(item.desc || "")}</p>
-                        ${item.requires_flavor ? `
-                          <p class="text-[11px] text-amber-300/90 mt-1.5 font-medium">
-                            Pick ${item.flavor_count > 1 ? "up to " + item.flavor_count + " flavors" : "1 flavor"}
-                          </p>
-                        ` : ""}
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              ${filteredMenu.map((item) => {
+                const inCartQty = state.cart.filter((c) => c.sku === item.sku).reduce((s, c) => s + c.quantity, 0);
+                return `
+                  <div class="rounded-2xl bg-stone-900 border ${item.available ? "border-stone-800" : "border-stone-800/50 opacity-60"} p-4 flex flex-col justify-between gap-3">
+                    <div>
+                      <div class="flex justify-between">
+                        <span class="text-[11px] font-bold uppercase text-amber-400">${escapeHtml(item.category)}</span>
+                        <span class="text-[11px] font-semibold ${item.available ? "text-emerald-400" : "text-rose-400"}">${item.available ? "Available" : "Sold Out"}</span>
                       </div>
-
-                      <div class="flex items-center justify-between pt-2 border-t border-stone-800/80">
-                        <span class="text-base font-extrabold text-amber-400">${formatPeso(item.price)}</span>
-                        ${item.available ? (
-                          item.requires_flavor ? `
-                            <button data-sku="${escapeHtml(item.sku)}" class="btn-pick-flavor tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-xs">
-                              Choose Flavor ${inCartQty > 0 ? "(" + inCartQty + ")" : ""}
-                            </button>
-                          ` : `
-                            <button data-sku="${escapeHtml(item.sku)}" class="btn-add-simple tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-xs">
-                              Add to Cart ${inCartQty > 0 ? "(" + inCartQty + ")" : ""}
-                            </button>
-                          `
-                        ) : `
-                          <button disabled class="tap-target px-3 rounded-xl bg-stone-800 text-stone-500 text-xs font-bold cursor-not-allowed">
-                            Unavailable
-                          </button>
-                        `}
-                      </div>
+                      <h3 class="text-base font-extrabold text-white mt-1">${escapeHtml(item.name)}</h3>
+                      <p class="text-xs text-stone-400">${escapeHtml(item.desc || "")}</p>
                     </div>
-                  `;
-                }).join("")}
-              </div>
-            `}
+                    <div class="flex items-center justify-between pt-2 border-t border-stone-800">
+                      <span class="text-base font-extrabold text-amber-400">${formatPeso(item.price)}</span>
+                      ${item.available
+                        ? `<button data-sku="${escapeHtml(item.sku)}" class="${item.requires_flavor ? "btn-pick-flavor" : "btn-add-simple"} tap-target px-4 rounded-xl bg-amber-500 text-stone-950 font-extrabold text-xs">
+                            ${item.requires_flavor ? "Choose Flavor" : "Add to Cart"}${inCartQty > 0 ? ` (${inCartQty})` : ""}
+                          </button>`
+                        : `<button disabled class="tap-target px-3 rounded-xl bg-stone-800 text-stone-500 text-xs font-bold">Sold Out</button>`}
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>
           </div>
         `;
       }
 
       function renderRiderView(riderDeliveries, historyOrders) {
-        const deliveryHistory = historyOrders.filter((o) => o.order_type === "delivery");
-
+        const deliveryHistory = historyOrders.filter((o) => String(o.order_type || "").toLowerCase() === "delivery");
         return `
           <div class="space-y-4">
             <div class="rounded-2xl bg-stone-900 border border-sky-500/40 p-3.5 text-xs flex items-center justify-between gap-3">
-              <div class="space-y-0.5 min-w-0">
-                <div class="font-extrabold text-sky-300 uppercase truncate">🛵 Active Rider Mode (${escapeHtml(state.staffSession.user.email)})</div>
+              <div class="min-w-0">
+                <div class="font-extrabold text-sky-300 uppercase truncate">🛵 Active Rider Mode</div>
                 <div class="text-stone-300">${escapeHtml(state.riderGpsStatus)}</div>
               </div>
-              <button type="button" id="btn-rider-refresh-gps" class="tap-target px-3.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-stone-950 font-extrabold text-xs shrink-0">
-                Refresh GPS
-              </button>
+              <button type="button" id="btn-rider-refresh-gps" class="tap-target px-3.5 rounded-xl bg-sky-500 text-stone-950 font-extrabold text-xs shrink-0">Refresh GPS</button>
             </div>
-
             <div class="grid grid-cols-2 gap-2">
-              <button id="rtab-active" class="tap-target rounded-xl text-xs font-extrabold ${
-                state.riderTab === "active" ? "bg-sky-400 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
-              }">
+              <button id="rtab-active" class="tap-target rounded-xl text-xs font-extrabold ${state.riderTab === "active" ? "bg-sky-400 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"}">
                 Ready / Active (${riderDeliveries.length})
               </button>
-              <button id="rtab-history" class="tap-target rounded-xl text-xs font-extrabold ${
-                state.riderTab === "history" ? "bg-sky-400 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
-              }">
-                Delivery History (${deliveryHistory.length})
+              <button id="rtab-history" class="tap-target rounded-xl text-xs font-extrabold ${state.riderTab === "history" ? "bg-sky-400 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"}">
+                History (${deliveryHistory.length})
               </button>
             </div>
-
-            ${state.riderTab === "history" ? renderHistoryOrdersList(deliveryHistory) : `
-              ${riderDeliveries.length === 0 ? `
-                <div class="rounded-2xl bg-stone-900 border border-stone-800 p-8 text-center text-sm text-stone-400">
-                  No delivery orders marked <strong>Ready</strong> by the cashier yet.
-                </div>
-              ` : `
-                <div class="space-y-3">
-                  ${riderDeliveries.map((ord) => {
-                    const rStat = String(ord.rider_status || "unassigned").toLowerCase();
-                    const totalCollect = ord.final_total !== null && ord.final_total !== undefined
-                      ? ord.final_total
-                      : Number(ord.food_subtotal || 0) + Number(ord.delivery_fee ?? ord.delivery_fee_estimate ?? 0);
-                    const isCashDue = ord.payment_method === "cash" && ord.payment_status !== "paid";
-
-                    return `
-                      <div class="rounded-2xl bg-stone-900/95 border border-sky-500/30 p-4 space-y-3">
-                        <div class="flex items-start justify-between gap-2">
-                          <div>
-                            <div class="text-base font-extrabold text-white">#${escapeHtml(ord.order_number)} • ${escapeHtml(ord.customer_name)}</div>
-                            <a href="tel:${escapeHtml(ord.phone)}" class="text-xs font-bold text-sky-300 underline">${escapeHtml(ord.phone)}</a>
-                            <div class="text-xs text-amber-300 font-semibold mt-1">${escapeHtml(ord.delivery_location || "")} — ${escapeHtml(ord.delivery_address || "")}</div>
-                          </div>
-                          <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">
-                            ${rStat === "on_the_way" ? "ON THE WAY" : rStat === "received" ? "RECEIVED" : "FOOD READY"}
-                          </span>
+            ${state.riderTab === "history" ? renderHistoryOrdersList(deliveryHistory) : (
+              riderDeliveries.length === 0
+                ? `<div class="rounded-2xl bg-stone-900 border border-stone-800 p-8 text-center text-sm text-stone-400">No delivery orders marked <strong>Ready</strong> yet.</div>`
+                : riderDeliveries.map((ord) => {
+                  const rStat = String(ord.rider_status || "unassigned").toLowerCase();
+                  return `
+                    <div class="rounded-2xl bg-stone-900 border border-sky-500/30 p-4 space-y-3">
+                      <div class="flex justify-between gap-2">
+                        <div>
+                          <div class="text-base font-extrabold text-white">#${escapeHtml(ord.order_number)} • ${escapeHtml(ord.customer_name)}</div>
+                          <div class="text-xs text-amber-300">${escapeHtml(ord.delivery_location || "")} — ${escapeHtml(ord.delivery_address || "")}</div>
                         </div>
-
-                        <div class="bg-stone-950 rounded-xl p-3 border border-stone-800 text-xs space-y-1">
-                          ${(ord.items || []).map((it) => `
-                            <div class="text-stone-200">${escapeHtml(it.quantity)}x ${escapeHtml(it.product_name)}${it.flavor ? " (" + escapeHtml(it.flavor) + ")" : ""}</div>
-                          `).join("")}
-                          <div class="pt-1.5 mt-1.5 border-t border-stone-800 flex justify-between font-extrabold">
-                            <span class="${isCashDue ? "text-amber-300" : "text-emerald-300"}">
-                              ${isCashDue ? "COLLECT CASH (COD):" : "ALREADY PAID (" + escapeHtml(paymentLabel(ord.payment_method)) + "):"}
-                            </span>
-                            <span class="text-white text-sm">${formatPeso(totalCollect)}</span>
-                          </div>
-                        </div>
-
-                        <div class="grid grid-cols-3 gap-2 pt-1">
-                          <button
-                            type="button"
-                            data-rider-order="${escapeHtml(ord.order_number)}"
-                            data-rider-next="received"
-                            ${rStat === "received" || rStat === "on_the_way" ? "disabled" : ""}
-                            class="btn-rider-step tap-target rounded-xl text-xs font-extrabold ${
-                              rStat === "received" || rStat === "on_the_way"
-                                ? "bg-stone-800 text-stone-500 cursor-not-allowed"
-                                : "bg-amber-500 hover:bg-amber-400 text-stone-950"
-                            }">
-                            1. Received
-                          </button>
-
-                          <button
-                            type="button"
-                            data-rider-order="${escapeHtml(ord.order_number)}"
-                            data-rider-next="on_the_way"
-                            ${rStat === "on_the_way" ? "disabled" : ""}
-                            class="btn-rider-step tap-target rounded-xl text-xs font-extrabold ${
-                              rStat === "on_the_way"
-                                ? "bg-sky-900 text-sky-200 border border-sky-500"
-                                : "bg-sky-400 hover:bg-sky-300 text-stone-950"
-                            }">
-                            2. On the Way
-                          </button>
-
-                          <button
-                            type="button"
-                            data-rider-order="${escapeHtml(ord.order_number)}"
-                            data-rider-next="done"
-                            class="btn-rider-step tap-target rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold">
-                            3. Done
-                          </button>
-                        </div>
+                        <span class="px-2.5 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(rStat === "on_the_way" ? "ON THE WAY" : ord.status)}</span>
                       </div>
-                    `;
-                  })}
-                </div>
-              `}
-            `}
+                      <div class="grid grid-cols-3 gap-2">
+                        <button type="button" data-rider-order="${escapeHtml(ord.order_number)}" data-rider-next="received" class="btn-rider-step tap-target rounded-xl bg-amber-500 text-stone-950 text-xs font-extrabold">1. Received</button>
+                        <button type="button" data-rider-order="${escapeHtml(ord.order_number)}" data-rider-next="on_the_way" class="btn-rider-step tap-target rounded-xl bg-sky-400 text-stone-950 text-xs font-extrabold">2. On the Way</button>
+                        <button type="button" data-rider-order="${escapeHtml(ord.order_number)}" data-rider-next="done" class="btn-rider-step tap-target rounded-xl bg-emerald-600 text-white text-xs font-extrabold">3. Done</button>
+                      </div>
+                    </div>
+                  `;
+                }).join("")
+            )}
           </div>
         `;
       }
@@ -2234,35 +1519,11 @@
       function renderCashierView(activeOrders, historyOrders) {
         return `
           <div class="space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-2 bg-stone-900 border border-amber-500/30 rounded-2xl p-3.5">
-              <div class="text-xs">
-                <span class="text-stone-400">Active Station:</span>
-                <strong class="text-amber-300 uppercase">CASHIER ${escapeHtml(state.cashierSlotNumber || 1)}</strong>
-                <span class="text-stone-300 ml-1">(${escapeHtml(state.staffSession.user.email)})</span>
-              </div>
-              <span class="text-[11px] text-emerald-400 font-bold">● Live Queue</span>
-            </div>
-
             <div class="grid grid-cols-3 gap-2">
-              <button id="stab-active" class="tap-target rounded-xl text-xs font-extrabold ${
-                state.staffTab === "active" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
-              }">
-                Active (${activeOrders.length})
-              </button>
-              <button id="stab-stock" class="tap-target rounded-xl text-xs font-extrabold ${
-                state.staffTab === "stock" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
-              }">
-                Menu & Pay (${state.menu.length})
-              </button>
-              <button id="stab-history" class="tap-target rounded-xl text-xs font-extrabold ${
-                state.staffTab === "history" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"
-              }">
-                Order History (${historyOrders.length})
-              </button>
+              <button id="stab-active" class="tap-target rounded-xl text-xs font-extrabold ${state.staffTab === "active" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"}">Active (${activeOrders.length})</button>
+              <button id="stab-stock" class="tap-target rounded-xl text-xs font-extrabold ${state.staffTab === "stock" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"}">Menu & Pay</button>
+              <button id="stab-history" class="tap-target rounded-xl text-xs font-extrabold ${state.staffTab === "history" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"}">History (${historyOrders.length})</button>
             </div>
-
-            ${state.staffLoading ? `<div class="text-xs text-amber-300">Loading orders...</div>` : ""}
-
             ${state.staffTab === "active" ? renderActiveOrdersList(activeOrders) : ""}
             ${state.staffTab === "stock" ? renderMenuStockList() : ""}
             ${state.staffTab === "history" ? renderHistoryOrdersList(historyOrders) : ""}
@@ -2271,218 +1532,70 @@
       }
 
       function renderActiveOrdersList(orders) {
-        if (orders.length === 0) {
+        if (orders.length === 0) return `<div class="rounded-2xl bg-stone-900 border border-stone-800 p-8 text-center text-sm text-stone-400">No active orders.</div>`;
+        return `<div class="space-y-3">${orders.map((ord) => {
+          const isDelivery = String(ord.order_type || "").toLowerCase() === "delivery";
+          const feeVal = state.feeDrafts[ord.order_number] !== undefined
+            ? state.feeDrafts[ord.order_number]
+            : (ord.delivery_fee ?? ord.delivery_fee_estimate ?? "");
+          const paid = isOrderPaid(ord);
+          const proofUrl = resolveProofUrl(ord);
+          const loyverseText = encodeURIComponent(formatLoyverseOrderText(ord, ord.items || []));
           return `
-            <div class="rounded-2xl bg-stone-900 border border-stone-800 p-8 text-center text-sm text-stone-400">
-              No active orders right now. Completed and cancelled orders are kept in <strong>Order History</strong>.
+            <div class="rounded-2xl bg-stone-900 border border-stone-800 p-4 space-y-3">
+              <div class="flex justify-between gap-2">
+                <div>
+                  <div class="text-base font-extrabold text-white">#${escapeHtml(ord.order_number)} • ${escapeHtml(ord.customer_name)}</div>
+                  <div class="text-xs text-stone-400">${escapeHtml(ord.phone)} • ${escapeHtml(String(ord.order_type || "").toUpperCase())}</div>
+                </div>
+                <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(ord.status)}</span>
+              </div>
+              <div class="bg-stone-950 rounded-xl p-3 border border-stone-800 text-xs space-y-1">
+                ${(ord.items || []).map((it) => `<div class="flex justify-between"><span>${it.quantity}x ${escapeHtml(it.product_name || it.name)}${it.flavor ? ` (${escapeHtml(it.flavor)})` : ""}</span><span>${formatPeso(it.subtotal ?? (it.unit_price || 0) * (it.quantity || 1))}</span></div>`).join("")}
+                <div class="pt-1.5 border-t border-stone-800 flex justify-between font-bold"><span>Food Subtotal</span><span>${formatPeso(ord.food_subtotal ?? ord.total_amount)}</span></div>
+                <div class="flex justify-between text-amber-300 font-bold">
+                  <span>Final Total</span>
+                  <span>${ord.delivery_fee_confirmed && ord.final_total !== null ? formatPeso(ord.final_total) : "Confirm fee below"}</span>
+                </div>
+              </div>
+              <div class="rounded-xl bg-stone-950 border ${paid ? "border-emerald-500/40" : "border-amber-500/40"} p-3 text-xs space-y-2">
+                <div class="flex justify-between items-center">
+                  <span>Method: <strong class="text-amber-300">${escapeHtml(paymentLabel(ord.payment_method))}</strong> • <strong class="${paid ? "text-emerald-400" : "text-amber-400"}">${paid ? "PAID" : "UNPAID"}</strong></span>
+                  ${!paid ? `<button type="button" data-mark-paid-order="${escapeHtml(ord.order_number)}" class="btn-mark-paid tap-target px-3 rounded-lg bg-emerald-500 text-stone-950 font-extrabold">✓ Mark Paid</button>` : `<span class="text-emerald-300 font-bold">Verified</span>`}
+                </div>
+                ${proofUrl ? `
+                  <a href="${escapeHtml(proofUrl)}" target="_blank" rel="noopener noreferrer" class="block">
+                    <img src="${escapeHtml(proofUrl)}" loading="lazy" alt="Payment proof" class="w-full max-h-52 rounded-lg bg-black border border-stone-800 object-contain"
+                      onerror="this.parentElement.innerHTML='<span class=\\'text-rose-400\\'>Could not load image preview — tap Open Full Image</span>'" />
+                  </a>
+                ` : ""}
+              </div>
+              ${isDelivery ? `
+                <div class="flex items-center gap-2 text-xs">
+                  <input data-fee-order="${escapeHtml(ord.order_number)}" type="number" min="0" value="${escapeHtml(feeVal)}" placeholder="Fee ₱"
+                    class="input-fee-draft tap-target w-24 rounded-lg bg-stone-950 border border-stone-700 px-3 text-sm text-white" />
+                  <button type="button" data-decide-order="${escapeHtml(ord.order_number)}" data-accept="true" class="btn-decide tap-target px-3.5 rounded-lg bg-amber-500 text-stone-950 font-extrabold">Save Fee & Confirm</button>
+                </div>
+              ` : ""}
+              <div class="flex flex-wrap gap-2">
+                <button type="button" data-loyverse-text="${loyverseText}" class="btn-copy-loyverse tap-target px-3.5 rounded-xl bg-amber-400 text-stone-950 font-extrabold text-xs">Copy for Loyverse</button>
+                <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="preparing" class="btn-advance tap-target px-3.5 rounded-xl bg-stone-800 text-white font-bold text-xs">Preparing</button>
+                <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="ready" class="btn-advance tap-target px-3.5 rounded-xl bg-sky-500 text-stone-950 font-extrabold text-xs">Ready → Rider</button>
+                <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="completed" class="btn-advance tap-target px-3.5 rounded-xl bg-emerald-600 text-white font-extrabold text-xs">Complete</button>
+              </div>
             </div>
           `;
-        }
-        return `
-          <div class="space-y-3">
-            ${orders.map((ord) => {
-              const isPending = String(ord.status || "").toLowerCase() === "pending" || ord.status === "Received";
-              const isDelivery = ord.order_type === "delivery";
-              const feeVal = state.feeDrafts[ord.order_number] !== undefined
-                ? state.feeDrafts[ord.order_number]
-                : (ord.delivery_fee !== null && ord.delivery_fee !== undefined ? ord.delivery_fee : (ord.delivery_fee_estimate ?? ""));
-              const isElectronic = isElectronicMethod(ord.payment_method);
-              const paid = isOrderPaid(ord);
-              const refCode = ord.payment_reference || ord.payment_ref || "";
-              const proofUrl = resolveProofUrl(ord);
-              const loyverseText = encodeURIComponent(formatLoyverseOrderText(ord, ord.items || []));
-
-              return `
-                <div class="rounded-2xl bg-stone-900/95 border border-stone-800 p-4 space-y-3">
-                  <div class="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <div class="text-base font-extrabold text-white">#${escapeHtml(ord.order_number)} • ${escapeHtml(ord.customer_name)}</div>
-                      <div class="text-xs text-stone-400">${escapeHtml(ord.phone)} • <span class="uppercase font-bold text-amber-300">${escapeHtml(ord.order_type)}</span>${ord.delivery_location ? " (" + escapeHtml(ord.delivery_location) + ")" : ""}</div>
-                      ${ord.delivery_address ? `<div class="text-xs text-stone-300 mt-0.5">${escapeHtml(ord.delivery_address)}</div>` : ""}
-                      ${ord.rider_status && ord.rider_status !== "unassigned" ? `<div class="text-[11px] text-sky-300 font-bold mt-0.5">🛵 Rider: ${escapeHtml(String(ord.rider_status).toUpperCase())}</div>` : ""}
-                    </div>
-                    <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(ord.status)}</span>
-                  </div>
-
-                  <div class="bg-stone-950/80 rounded-xl p-3 border border-stone-800/80 space-y-1 text-xs">
-                    ${(ord.items || []).map((it) => `
-                      <div class="flex justify-between text-stone-200">
-                        <span>${escapeHtml(it.quantity)}x ${escapeHtml(it.product_name)}${it.flavor ? " (" + escapeHtml(it.flavor) + ")" : ""}</span>
-                        <span>${formatPeso(it.subtotal || (it.unit_price || 0) * (it.quantity || 1))}</span>
-                      </div>
-                    `).join("")}
-                    <div class="pt-1.5 mt-1.5 border-t border-stone-800 flex justify-between font-bold text-stone-300">
-                      <span>Food Subtotal</span>
-                      <span>${formatPeso(ord.food_subtotal ?? ord.total_amount)}</span>
-                    </div>
-                    <div class="flex justify-between text-xs">
-                      <span class="text-stone-400">Delivery Fee (${ord.delivery_fee_confirmed ? "Confirmed" : "Unconfirmed"}):</span>
-                      <span class="font-bold ${ord.delivery_fee_confirmed ? "text-emerald-300" : "text-amber-300"}">
-                        ${ord.delivery_fee_confirmed ? formatPeso(ord.delivery_fee) : "Est. " + formatPeso(ord.delivery_fee_estimate)}
-                      </span>
-                    </div>
-                    <div class="flex justify-between text-sm font-extrabold text-amber-400">
-                      <span>Final Total</span>
-                      <span>${ord.delivery_fee_confirmed && ord.final_total !== null && ord.final_total !== undefined ? formatPeso(ord.final_total) : "Pending fee confirmation"}</span>
-                    </div>
-                  </div>
-
-                  <div class="rounded-xl bg-stone-950/90 border ${paid ? "border-emerald-500/40" : "border-amber-500/40"} p-3 text-xs space-y-2.5">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                      <div class="min-w-0">
-                        <span class="text-stone-400">Method:</span>
-                        <strong class="text-amber-300">${escapeHtml(paymentLabel(ord.payment_method))}</strong>
-                        <span class="mx-1.5 text-stone-600">•</span>
-                        <span class="font-bold ${paid ? "text-emerald-400" : "text-amber-400"}">
-                          ${paid ? "PAID" : "UNPAID"}
-                        </span>
-                        ${refCode ? `<div class="text-[11px] text-stone-300 mt-0.5">Ref: <code class="text-amber-200">${escapeHtml(refCode)}</code></div>` : ""}
-                      </div>
-                      ${!paid ? `
-                        <button type="button" data-mark-paid-order="${escapeHtml(ord.order_number)}"
-                          class="btn-mark-paid tap-target px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-stone-950 font-extrabold text-xs shrink-0">
-                          ✓ Mark Paid
-                        </button>
-                      ` : `
-                        <span class="px-2.5 py-1 rounded-md bg-emerald-500/20 text-emerald-300 text-[11px] font-bold shrink-0">
-                          Verified Paid
-                        </span>
-                      `}
-                    </div>
-
-                    ${proofUrl ? `
-                      <div class="pt-2 border-t border-stone-800 space-y-1.5">
-                        <div class="flex items-center justify-between gap-2">
-                          <span class="text-[11px] font-semibold text-stone-400">Payment Screenshot Proof:</span>
-                          <a href="${escapeHtml(proofUrl)}" target="_blank" rel="noopener noreferrer"
-                            class="text-[11px] font-bold text-amber-400 underline">
-                            Open Full Image ↗
-                          </a>
-                        </div>
-                        <a href="${escapeHtml(proofUrl)}" target="_blank" rel="noopener noreferrer" class="block">
-                          <img src="${escapeHtml(proofUrl)}" alt="Payment proof for order #${escapeHtml(ord.order_number)}"
-                            class="w-full max-h-52 rounded-lg bg-black border border-stone-800 object-contain" />
-                        </a>
-                      </div>
-                    ` : (ord.payment_proof_path ? `
-                      <div class="text-[11px] text-emerald-300 font-semibold">Proof file: ${escapeHtml(ord.payment_proof_path)}</div>
-                    ` : (isElectronic ? `
-                      <div class="text-[11px] text-rose-400 font-semibold">
-                        No payment screenshot attached. Verify receipt before marking Paid.
-                      </div>
-                    ` : ""))}
-
-                    ${isElectronic && !paid ? `
-                      <div class="flex flex-col sm:flex-row gap-2 pt-1 border-t border-stone-800/80">
-                        <input data-ref-note="${escapeHtml(ord.order_number)}" type="text" value="${escapeHtml(state.rejectNoteDrafts[ord.order_number] || "")}" placeholder="Optional note if rejecting..."
-                          class="input-verify-note tap-target flex-1 rounded-lg bg-stone-900 border border-stone-700 px-3 text-xs text-white" />
-                        <button type="button" data-verify-order="${escapeHtml(ord.order_number)}" data-approve="false"
-                          class="btn-verify-pay tap-target px-3.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-bold text-xs">
-                          Reject Receipt
-                        </button>
-                      </div>
-                    ` : ""}
-                  </div>
-
-                  ${isDelivery ? `
-                    <div class="flex flex-wrap items-center gap-2 text-xs">
-                      <label class="text-stone-300 font-semibold">Confirm / Override Delivery Fee (₱):</label>
-                      <input data-fee-order="${escapeHtml(ord.order_number)}" type="number" min="0" step="1" value="${escapeHtml(feeVal)}"
-                        class="input-fee-draft tap-target w-28 rounded-lg bg-stone-950 border border-stone-700 px-3 text-sm text-white" />
-                    </div>
-                  ` : ""}
-
-                  <div class="flex flex-wrap gap-2 pt-1">
-                    <button type="button" data-loyverse-text="${loyverseText}"
-                      class="btn-copy-loyverse tap-target px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-extrabold text-xs">
-                      Copy for Loyverse
-                    </button>
-                    ${isPending ? `
-                      <button data-decide-order="${escapeHtml(ord.order_number)}" data-accept="true" class="btn-decide tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-xs">
-                        Confirm Order ${isDelivery ? "& Fee" : ""}
-                      </button>
-                      <button data-decide-order="${escapeHtml(ord.order_number)}" data-accept="false" class="btn-decide tap-target px-4 rounded-xl bg-rose-900 hover:bg-rose-800 text-rose-100 font-bold text-xs">
-                        Reject Order
-                      </button>
-                    ` : `
-                      <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="preparing" class="btn-advance tap-target px-3.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-white font-bold text-xs">
-                        Preparing
-                      </button>
-                      <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="ready" class="btn-advance tap-target px-3.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-stone-950 font-extrabold text-xs">
-                        Ready ${isDelivery ? "→ Rider" : ""}
-                      </button>
-                      <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="completed" class="btn-advance tap-target px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs">
-                        Mark Completed
-                      </button>
-                      <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="cancelled" class="btn-advance tap-target px-3.5 rounded-xl bg-rose-950 hover:bg-rose-900 text-rose-300 border border-rose-800/60 font-bold text-xs">
-                        Cancel
-                      </button>
-                    `}
-                  </div>
-                </div>
-              `;
-            })}
-          </div>
-        `;
+        }).join("")}</div>`;
       }
 
       function renderHistoryOrdersList(orders) {
-        return `
-          <div class="space-y-3">
-            <div class="rounded-2xl bg-stone-900 border border-stone-800 p-3.5 space-y-2.5">
-              <input id="input-history-search" type="search" value="${escapeHtml(state.historySearch)}" placeholder="Search history by order #, name, phone, or ref..."
-                class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
-              <div class="grid grid-cols-2 gap-2">
-                <select id="select-history-payment" class="tap-target rounded-xl bg-stone-950 border border-stone-700 px-3 text-xs text-white font-semibold">
-                  <option value="all" ${state.historyPaymentFilter === "all" ? "selected" : ""}>All Payment Methods</option>
-                  <option value="cash" ${state.historyPaymentFilter === "cash" ? "selected" : ""}>Cash</option>
-                  <option value="gcash" ${state.historyPaymentFilter === "gcash" ? "selected" : ""}>GCash</option>
-                  <option value="maribank" ${state.historyPaymentFilter === "maribank" ? "selected" : ""}>MariBank</option>
-                </select>
-                <select id="select-history-status" class="tap-target rounded-xl bg-stone-950 border border-stone-700 px-3 text-xs text-white font-semibold">
-                  <option value="all" ${state.historyStatusFilter === "all" ? "selected" : ""}>Completed & Cancelled</option>
-                  <option value="completed" ${state.historyStatusFilter === "completed" ? "selected" : ""}>Completed Only</option>
-                  <option value="cancelled" ${state.historyStatusFilter === "cancelled" ? "selected" : ""}>Cancelled Only</option>
-                </select>
-              </div>
+        return `<div class="space-y-2.5">${orders.length === 0 ? `<p class="text-center text-sm text-stone-400 p-6">No history yet.</p>` :
+          orders.map((ord) => `
+            <div class="rounded-2xl bg-stone-900 border border-stone-800 p-4 flex justify-between items-center text-xs">
+              <div><strong class="text-white">#${escapeHtml(ord.order_number)}</strong> • ${escapeHtml(ord.customer_name)}</div>
+              <span class="px-2.5 py-0.5 rounded-full font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(ord.status)}</span>
             </div>
-
-            ${orders.length === 0 ? `
-              <div class="rounded-2xl bg-stone-900 border border-stone-800 p-8 text-center text-sm text-stone-400">
-                No historical orders match your current filter.
-              </div>
-            ` : `
-              <div class="space-y-2.5">
-                ${orders.map((ord) => {
-                  const refCode = ord.payment_reference || ord.payment_ref || "";
-                  return `
-                    <div class="rounded-2xl bg-stone-900/90 border border-stone-800 p-4 space-y-2">
-                      <div class="flex items-center justify-between gap-2">
-                        <div>
-                          <span class="font-extrabold text-sm text-white">#${escapeHtml(ord.order_number)}</span>
-                          <span class="text-xs text-stone-300 ml-2">${escapeHtml(ord.customer_name)} (${escapeHtml(ord.phone)})</span>
-                        </div>
-                        <span class="px-2.5 py-0.5 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(ord.status)}</span>
-                      </div>
-                      <div class="text-xs text-stone-400">
-                        ${escapeHtml((ord.items || []).map((i) => i.quantity + "x " + i.product_name + (i.flavor ? " [" + i.flavor + "]" : "")).join(", "))}
-                      </div>
-                      <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-stone-800 text-xs">
-                        <div>
-                          Payment: <strong class="text-amber-300">${escapeHtml(paymentLabel(ord.payment_method))}</strong> (${escapeHtml(ord.payment_status || "—")})
-                          ${refCode ? ` • Ref: <code>${escapeHtml(refCode)}</code>` : ""}
-                        </div>
-                        <div class="font-extrabold text-white">
-                          Total: ${ord.final_total !== null && ord.final_total !== undefined ? formatPeso(ord.final_total) : formatPeso(ord.food_subtotal ?? ord.total_amount)}
-                        </div>
-                      </div>
-                    </div>
-                  `;
-                }).join("")}
-              </div>
-            `}
-          </div>
-        `;
+          `).join("")}</div>`;
       }
 
       function renderMenuStockList() {
@@ -2491,72 +1604,52 @@
           <div class="space-y-4">
             <div class="rounded-2xl bg-stone-900 border border-amber-500/40 p-4 flex items-center justify-between gap-3">
               <div>
-                <div class="text-xs uppercase tracking-wider font-extrabold text-amber-400">Store Open / Close Status</div>
-                <div class="text-sm font-bold text-white mt-0.5">${state.storeOpen ? "Store is currently OPEN" : "Store is currently CLOSED"}</div>
-                <div class="text-xs text-stone-400">${escapeHtml(state.scheduleNote)}</div>
+                <div class="text-xs uppercase font-extrabold text-amber-400">Store Status</div>
+                <div class="text-sm font-bold text-white">${state.storeOpen ? "OPEN" : "CLOSED"}</div>
               </div>
-              <button id="btn-toggle-store-open" data-next-open="${!state.storeOpen}" class="tap-target px-4 rounded-xl text-xs font-extrabold ${
-                state.storeOpen ? "bg-rose-700 hover:bg-rose-600 text-white" : "bg-emerald-600 hover:bg-emerald-500 text-white"
-              }">
+              <button id="btn-toggle-store-open" data-next-open="${!state.storeOpen}" class="tap-target px-4 rounded-xl text-xs font-extrabold ${state.storeOpen ? "bg-rose-700 text-white" : "bg-emerald-600 text-white"}">
                 ${state.storeOpen ? "Close Store" : "Open Store"}
               </button>
             </div>
-
-            <div class="rounded-2xl bg-stone-900 border border-amber-500/30 p-4 space-y-2.5">
-              <div class="text-xs uppercase tracking-wider font-extrabold text-amber-400">Payment Methods Availability</div>
-              <p class="text-xs text-stone-400">Toggle which payment options customers can select at checkout.</p>
-              <div class="divide-y divide-stone-800">
-                ${methodsList.map((pm) => `
-                  <div class="py-2.5 flex items-center justify-between gap-3">
-                    <div>
-                      <div class="text-sm font-bold text-white">${escapeHtml(pm.label)}</div>
-                      <div class="text-xs text-stone-400">${escapeHtml(pm.account_hint || (pm.method === "cash" ? "Cash on pickup / delivery" : "E-wallet / InstaPay"))}</div>
-                    </div>
-                    <button data-pm-method="${escapeHtml(pm.method)}" data-next-avail="${!pm.available}" class="btn-toggle-pm tap-target px-3.5 rounded-xl text-xs font-extrabold ${
-                      pm.available ? "bg-emerald-700 text-white" : "bg-stone-800 text-rose-300 border border-rose-800/60"
-                    }">
-                      ${pm.available ? "Available" : "Unavailable"}
-                    </button>
-                  </div>
-                `).join("")}
-              </div>
+            <div class="rounded-2xl bg-stone-900 border border-amber-500/30 p-4 space-y-2">
+              <div class="text-xs uppercase font-extrabold text-amber-400">Payment Methods</div>
+              ${methodsList.map((pm) => `
+                <div class="flex items-center justify-between py-1.5 border-t border-stone-800 first:border-t-0">
+                  <span class="text-sm font-bold text-white">${escapeHtml(pm.label)}</span>
+                  <button data-pm-method="${escapeHtml(pm.method)}" data-next-avail="${!pm.available}" class="btn-toggle-pm tap-target px-3 rounded-xl text-xs font-extrabold ${pm.available ? "bg-emerald-700 text-white" : "bg-stone-800 text-rose-300"}">
+                    ${pm.available ? "Available" : "Unavailable"}
+                  </button>
+                </div>
+              `).join("")}
             </div>
-
             <div class="rounded-2xl bg-stone-900 border border-amber-500/30 p-4 space-y-3">
-              <div class="flex items-center justify-between gap-2">
-                <div class="text-xs uppercase tracking-wider font-extrabold text-amber-400">Wing Flavors Availability</div>
-                <span class="text-[11px] text-stone-400">Tap a flavor to toggle Available / Sold Out</span>
+              <div class="flex items-center justify-between">
+                <div class="text-xs uppercase font-extrabold text-amber-400">Wing Flavors Availability</div>
+                <span class="text-[11px] text-stone-400">Tap to toggle</span>
               </div>
               <div class="grid grid-cols-2 gap-2">
                 ${WING_FLAVORS.map((fl) => {
                   const avail = isFlavorAvailable(fl);
                   return `
                     <button type="button" data-flavor-name="${escapeHtml(fl)}" data-next-avail="${!avail}"
-                      class="btn-toggle-flavor tap-target px-3 py-2.5 rounded-xl text-xs font-bold border flex flex-col items-center justify-center gap-0.5 ${
-                        avail
-                          ? "bg-stone-950 text-white border-emerald-600/60 hover:border-emerald-400"
-                          : "bg-stone-950/60 text-stone-500 border-rose-800/60"
+                      class="btn-toggle-flavor tap-target px-3 py-2.5 rounded-xl text-xs font-bold border flex flex-col items-center justify-center ${
+                        avail ? "bg-stone-950 text-white border-emerald-600/60" : "bg-stone-950/60 text-stone-500 border-rose-800/60"
                       }">
                       <span>${escapeHtml(fl)}</span>
-                      <span class="text-[10px] font-extrabold ${avail ? "text-emerald-400" : "text-rose-400"}">
-                        ${avail ? "Available" : "Sold Out"}
-                      </span>
+                      <span class="text-[10px] font-extrabold ${avail ? "text-emerald-400" : "text-rose-400"}">${avail ? "Available" : "Sold Out"}</span>
                     </button>
                   `;
                 }).join("")}
               </div>
             </div>
-
             <div class="rounded-2xl bg-stone-900 border border-stone-800 divide-y divide-stone-800">
               ${state.menu.map((item) => `
-                <div class="p-3.5 flex items-center justify-between gap-3">
+                <div class="p-3.5 flex items-center justify-between gap-2">
                   <div>
                     <div class="text-sm font-bold text-white">${escapeHtml(item.name)}</div>
-                    <div class="text-xs text-stone-400">${escapeHtml(item.category)} • ${formatPeso(item.price)} • <code>${escapeHtml(item.sku)}</code></div>
+                    <div class="text-xs text-stone-400">${escapeHtml(item.category)} • ${formatPeso(item.price)}</div>
                   </div>
-                  <button data-stock-sku="${escapeHtml(item.sku)}" data-next-avail="${!item.available}" class="btn-toggle-stock tap-target px-3.5 rounded-xl text-xs font-extrabold ${
-                    item.available ? "bg-emerald-700 text-white" : "bg-stone-800 text-rose-300 border border-rose-800/60"
-                  }">
+                  <button data-stock-sku="${escapeHtml(item.sku)}" data-next-avail="${!item.available}" class="btn-toggle-stock tap-target px-3.5 rounded-xl text-xs font-extrabold ${item.available ? "bg-emerald-700 text-white" : "bg-stone-800 text-rose-300"}">
                     ${item.available ? "Available" : "Sold Out"}
                   </button>
                 </div>
@@ -2570,9 +1663,6 @@
         const item = state.flavorModalItem;
         if (!item) return "";
         const maxCount = item.flavor_count || 1;
-        const availableFlavorCount = WING_FLAVORS.filter((fl) => isFlavorAvailable(fl)).length;
-        const canAdd = availableFlavorCount > 0 && state.pickedFlavors.length > 0;
-
         return `
           <div class="fixed inset-0 z-40 bg-black/80 flex items-end sm:items-center justify-center p-3">
             <div class="w-full max-w-md rounded-2xl bg-stone-900 border border-amber-500/40 p-5 space-y-4">
@@ -2581,36 +1671,20 @@
                 <h3 class="text-lg font-extrabold text-white">${escapeHtml(item.name)} — ${formatPeso(item.price)}</h3>
                 <p class="text-xs text-stone-400">Selected: ${state.pickedFlavors.length} / ${maxCount}</p>
               </div>
-              ${availableFlavorCount === 0 ? `
-                <div class="rounded-xl bg-rose-950/60 border border-rose-700/60 p-3 text-xs text-rose-200 font-semibold">
-                  All wing flavors are currently sold out.
-                </div>
-              ` : ""}
               <div class="grid grid-cols-2 gap-2">
                 ${WING_FLAVORS.map((fl) => {
                   const avail = isFlavorAvailable(fl);
                   const selected = avail && state.pickedFlavors.includes(fl);
                   return `
-                    <button type="button" data-flavor="${escapeHtml(fl)}" ${!avail ? "disabled" : ""} class="btn-flavor-choice tap-target px-3 py-2 rounded-xl text-xs font-bold border flex flex-col items-center justify-center gap-0.5 ${
-                      !avail
-                        ? "bg-stone-950/60 text-stone-500 border-stone-800 cursor-not-allowed opacity-60"
-                        : selected
-                          ? "bg-amber-500 text-stone-950 border-amber-300"
-                          : "bg-stone-950 text-stone-200 border-stone-700"
-                    }">
-                      <span>${escapeHtml(fl)}</span>
-                      ${!avail ? `<span class="text-[10px] text-rose-400 font-extrabold">Sold Out</span>` : ""}
-                    </button>
+                    <button type="button" data-flavor="${escapeHtml(fl)}" ${!avail ? "disabled" : ""} class="btn-flavor-choice tap-target px-3 py-2 rounded-xl text-xs font-bold border ${
+                      !avail ? "bg-stone-950/60 text-stone-500 border-stone-800" : selected ? "bg-amber-500 text-stone-950 border-amber-300" : "bg-stone-950 text-stone-200 border-stone-700"
+                    }">${escapeHtml(fl)}</button>
                   `;
                 }).join("")}
               </div>
-              <div class="flex gap-2 pt-2">
+              <div class="flex gap-2">
                 <button id="btn-cancel-flavor" class="tap-target flex-1 rounded-xl bg-stone-800 text-stone-200 font-bold text-sm">Cancel</button>
-                <button id="btn-confirm-flavor" ${!canAdd ? "disabled" : ""} class="tap-target flex-1 rounded-xl ${
-                  !canAdd ? "bg-stone-700 text-stone-400 cursor-not-allowed" : "bg-amber-500 hover:bg-amber-400 text-stone-950"
-                } font-extrabold text-sm">
-                  Add Item
-                </button>
+                <button id="btn-confirm-flavor" ${state.pickedFlavors.length === 0 ? "disabled" : ""} class="tap-target flex-1 rounded-xl bg-amber-500 text-stone-950 font-extrabold text-sm">Add Item</button>
               </div>
             </div>
           </div>
@@ -2623,170 +1697,47 @@
         const isDelivery = f.orderType === "delivery";
         const activePmObj = state.paymentMethods[f.paymentMethod] || DEFAULT_PAYMENT_METHODS.cash;
         const isElectronic = isElectronicMethod(f.paymentMethod);
-
         return `
-          <div class="fixed inset-0 z-40 bg-black/85 overflow-y-auto p-3 flex justify-center items-start">
+          <div class="fixed inset-0 z-40 bg-black/85 overflow-y-auto p-3 flex justify-center items-start scroll-smooth-ios">
             <form id="form-customer-checkout" class="w-full max-w-lg rounded-2xl bg-stone-900 border border-amber-500/40 p-5 space-y-4 my-4">
               <div class="flex items-center justify-between">
-                <h2 class="text-lg font-extrabold text-white">Your Cart & Checkout</h2>
+                <h2 class="text-lg font-extrabold text-white">Checkout</h2>
                 <button type="button" id="btn-close-checkout" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-stone-300">Close</button>
               </div>
-
-              <div class="space-y-2 max-h-48 overflow-y-auto pr-1">
-                ${state.cart.map((c) => `
-                  <div class="flex items-center justify-between gap-2 bg-stone-950 border border-stone-800 rounded-xl p-2.5 text-xs">
-                    <div class="min-w-0">
-                      <div class="font-bold text-white truncate">${escapeHtml(c.name)}</div>
-                      ${c.flavor ? `<div class="text-amber-300 text-[11px]">Flavor: ${escapeHtml(c.flavor)}</div>` : ""}
-                      <div class="text-stone-400">${formatPeso(c.price)} each</div>
-                    </div>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                      <button type="button" data-cart-key="${escapeHtml(c.cartKey)}" data-delta="-1" class="btn-cart-qty w-9 h-9 rounded-lg bg-stone-800 text-white font-bold">-</button>
-                      <span class="w-6 text-center font-extrabold text-white">${c.quantity}</span>
-                      <button type="button" data-cart-key="${escapeHtml(c.cartKey)}" data-delta="1" class="btn-cart-qty w-9 h-9 rounded-lg bg-stone-800 text-white font-bold">+</button>
-                    </div>
-                  </div>
-                `).join("")}
-              </div>
-
               <div class="grid grid-cols-2 gap-2">
-                <button type="button" data-order-type="pickup" class="btn-order-type tap-target rounded-xl text-xs font-extrabold border ${
-                  !isDelivery ? "bg-amber-500 text-stone-950 border-amber-300" : "bg-stone-950 text-stone-300 border-stone-700"
-                }">
-                  Pickup
-                </button>
-                <button type="button" data-order-type="delivery" class="btn-order-type tap-target rounded-xl text-xs font-extrabold border ${
-                  isDelivery ? "bg-amber-500 text-stone-950 border-amber-300" : "bg-stone-950 text-stone-300 border-stone-700"
-                }">
-                  Delivery
-                </button>
+                <button type="button" data-order-type="pickup" class="btn-order-type tap-target rounded-xl text-xs font-extrabold border ${!isDelivery ? "bg-amber-500 text-stone-950" : "bg-stone-950 text-stone-300 border-stone-700"}">Pickup</button>
+                <button type="button" data-order-type="delivery" class="btn-order-type tap-target rounded-xl text-xs font-extrabold border ${isDelivery ? "bg-amber-500 text-stone-950" : "bg-stone-950 text-stone-300 border-stone-700"}">Delivery</button>
               </div>
-
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label class="block text-xs font-bold text-stone-300 mb-1">Full Name *</label>
-                  <input id="input-cust-name" type="text" required value="${escapeHtml(f.customerName)}" placeholder="Your name"
-                    class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
-                </div>
-                <div>
-                  <label class="block text-xs font-bold text-stone-300 mb-1">Contact Number *</label>
-                  <input id="input-cust-phone" type="tel" required value="${escapeHtml(f.phone)}" placeholder="09XX XXX XXXX"
-                    class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
-                </div>
-              </div>
-
+              <input id="input-cust-name" type="text" required value="${escapeHtml(f.customerName)}" placeholder="Full Name *" class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
+              <input id="input-cust-phone" type="tel" required value="${escapeHtml(f.phone)}" placeholder="Contact Number *" class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
               ${isDelivery ? `
-                <div class="space-y-3 bg-stone-950/60 border border-stone-800 p-3.5 rounded-xl">
-                  <div>
-                    <label class="block text-xs font-bold text-stone-300 mb-1">Delivery Location *</label>
-                    <select id="select-delivery-loc" class="tap-target w-full rounded-xl bg-stone-900 border border-stone-700 px-3 text-sm text-white">
-                      ${DELIVERY_LOCATIONS.map((loc) => `
-                        <option value="${escapeHtml(loc.name)}" ${f.deliveryLocation === loc.name ? "selected" : ""}>
-                          ${escapeHtml(loc.name)} (Est. ${formatPeso(loc.fee)})
-                        </option>
-                      `).join("")}
-                    </select>
-                  </div>
-                  <div>
-                    <label class="block text-xs font-bold text-stone-300 mb-1">Delivery Address *</label>
-                    <input id="input-delivery-addr" type="text" value="${escapeHtml(f.deliveryAddress)}" placeholder="House/Bldg, Street, Barangay"
-                      class="tap-target w-full rounded-xl bg-stone-900 border border-stone-700 px-3.5 text-sm text-white" />
-                  </div>
-                </div>
+                <select id="select-delivery-loc" class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3 text-sm text-white">
+                  ${DELIVERY_LOCATIONS.map((l) => `<option value="${escapeHtml(l.name)}" ${f.deliveryLocation === l.name ? "selected" : ""}>${escapeHtml(l.name)} (Est. ${formatPeso(l.fee)})</option>`).join("")}
+                </select>
+                <input id="input-delivery-addr" type="text" value="${escapeHtml(f.deliveryAddress)}" placeholder="Delivery Address *" class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
               ` : ""}
-
-              <div class="space-y-2">
-                <label class="block text-xs font-bold text-stone-300">Payment Method *</label>
-                <div class="grid grid-cols-3 gap-2">
-                  ${["cash", "gcash", "maribank"].map((pm) => {
-                    const pmInfo = state.paymentMethods[pm] || { label: paymentLabel(pm), available: false };
-                    const isSelected = f.paymentMethod === pm;
-                    return `
-                      <button type="button" data-pay-method="${pm}" ${!pmInfo.available ? "disabled" : ""} class="btn-pay-method tap-target py-2 px-2 rounded-xl text-xs font-extrabold border flex flex-col items-center justify-center gap-0.5 ${
-                        !pmInfo.available
-                          ? "bg-stone-950/60 text-stone-500 border-stone-800 cursor-not-allowed opacity-65"
-                          : isSelected
-                            ? "bg-amber-500 text-stone-950 border-amber-300"
-                            : "bg-stone-950 text-stone-200 border-stone-700"
-                      }">
-                        <span>${escapeHtml(pmInfo.label)}</span>
-                        <span class="text-[10px] font-bold ${
-                          !pmInfo.available ? "text-rose-400" : isSelected ? "text-stone-900" : "text-emerald-400"
-                        }">
-                          ${pmInfo.available ? "Available" : "Unavailable"}
-                        </span>
-                      </button>
-                    `;
-                  }).join("")}
-                </div>
+              <div class="grid grid-cols-3 gap-2">
+                ${["cash", "gcash", "maribank"].map((pm) => {
+                  const info = state.paymentMethods[pm];
+                  return `<button type="button" data-pay-method="${pm}" ${!info?.available ? "disabled" : ""} class="btn-pay-method tap-target rounded-xl text-xs font-extrabold border ${
+                    !info?.available ? "bg-stone-950/60 text-stone-500 border-stone-800" : f.paymentMethod === pm ? "bg-amber-500 text-stone-950 border-amber-300" : "bg-stone-950 text-stone-200 border-stone-700"
+                  }">${escapeHtml(info?.label || pm)}</button>`;
+                }).join("")}
               </div>
-
               ${isElectronic ? `
-                <div class="space-y-3 bg-stone-950/70 border border-amber-500/30 p-3.5 rounded-xl">
-                  <p class="text-xs text-amber-200">${escapeHtml(activePmObj.instructions || "")}</p>
-                  ${activePmObj.qr_url ? `
-                    <div class="rounded-xl bg-white p-3 text-center space-y-1.5">
-                      <img src="${escapeHtml(activePmObj.qr_url)}" alt="${escapeHtml(activePmObj.label)} QR Code" class="max-h-64 mx-auto rounded-lg object-contain" />
-                      ${activePmObj.account_name ? `<div class="text-xs font-extrabold text-stone-900">${escapeHtml(activePmObj.account_name)}</div>` : ""}
-                      ${activePmObj.account_hint ? `<div class="text-[11px] font-semibold text-stone-600">${escapeHtml(activePmObj.account_hint)}</div>` : ""}
-                      <a href="${escapeHtml(activePmObj.qr_url)}" target="_blank" rel="noopener noreferrer" download class="inline-block text-[11px] font-bold text-amber-700 underline pt-0.5">
-                        Open / Save QR Code
-                      </a>
-                    </div>
-                  ` : ""}
-                  <div>
-                    <label class="block text-xs font-bold text-amber-400 mb-1">Upload ${escapeHtml(activePmObj.label)} Receipt Screenshot *</label>
-                    <input id="input-pay-proof" type="file" accept="image/*"
-                      class="block w-full text-xs text-stone-300 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-amber-500 file:text-stone-950 file:font-extrabold" />
-                    ${f.proofPreviewUrl ? `
-                      <img src="${escapeHtml(f.proofPreviewUrl)}" alt="Receipt screenshot preview"
-                        class="mt-2 max-h-44 w-full rounded-lg bg-black border border-stone-800 object-contain" />
-                    ` : ""}
-                  </div>
-                  <div>
-                    <label class="block text-xs font-bold text-stone-300 mb-1">${escapeHtml(activePmObj.label)} Reference Number *</label>
-                    <input id="input-pay-ref" type="text" value="${escapeHtml(f.paymentReference)}" placeholder="Enter reference number"
-                      class="tap-target w-full rounded-xl bg-stone-900 border border-stone-700 px-3.5 text-sm text-white" />
-                  </div>
+                <div class="space-y-2 bg-stone-950 border border-amber-500/30 p-3 rounded-xl">
+                  ${activePmObj.qr_url ? `<img src="${escapeHtml(activePmObj.qr_url)}" class="max-h-56 mx-auto rounded-lg bg-white p-2" />` : ""}
+                  <input id="input-pay-proof" type="file" accept="image/*" class="block w-full text-xs text-stone-300" />
+                  <input id="input-pay-ref" type="text" value="${escapeHtml(f.paymentReference)}" placeholder="Reference Number *" class="tap-target w-full rounded-xl bg-stone-900 border border-stone-700 px-3.5 text-sm text-white" />
                 </div>
               ` : ""}
-
-              <div>
-                <label class="block text-xs font-bold text-stone-300 mb-1">Order Notes (Optional)</label>
-                <input id="input-order-notes" type="text" value="${escapeHtml(f.notes)}" placeholder="Any special instructions..."
-                  class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
+              <div class="text-xs flex justify-between font-bold text-amber-300">
+                <span>Subtotal: ${formatPeso(subtotal)}</span>
+                <span>${isDelivery ? `Est. Fee: ${formatPeso(estFee)}` : "Pickup: ₱0"}</span>
               </div>
-
-              <div class="rounded-xl bg-stone-950 border border-stone-800 p-3.5 space-y-1 text-xs">
-                <div class="flex justify-between text-stone-300">
-                  <span>Food Subtotal</span>
-                  <span class="font-bold text-white">${formatPeso(subtotal)}</span>
-                </div>
-                ${isDelivery ? `
-                  <div class="flex justify-between text-amber-300">
-                    <span>Estimated Delivery Fee (Unconfirmed)</span>
-                    <span>${formatPeso(estFee)}</span>
-                  </div>
-                  <div class="flex justify-between text-sm font-extrabold text-amber-400 pt-1 border-t border-stone-800">
-                    <span>Final Total</span>
-                    <span>Confirmed by cashier</span>
-                  </div>
-                ` : `
-                  <div class="flex justify-between text-stone-400">
-                    <span>Pickup Fee</span>
-                    <span>₱0</span>
-                  </div>
-                  <div class="flex justify-between text-sm font-extrabold text-amber-400 pt-1 border-t border-stone-800">
-                    <span>Total</span>
-                    <span>${formatPeso(subtotal)}</span>
-                  </div>
-                `}
-              </div>
-
               ${state.checkoutError ? `<p class="text-xs text-rose-400 font-semibold">${escapeHtml(state.checkoutError)}</p>` : ""}
-
-              <button type="submit" ${state.submittingOrder ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-sm">
-                ${state.submittingOrder ? "Submitting Order..." : "Place Order"}
+              <button type="submit" ${state.submittingOrder ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 text-stone-950 font-extrabold text-sm">
+                ${state.submittingOrder ? "Submitting..." : "Place Order"}
               </button>
             </form>
           </div>
@@ -2794,332 +1745,75 @@
       }
 
       function bindEvents() {
-        const btnDismissAlert = document.getElementById("btn-dismiss-rider-alert");
-        if (btnDismissAlert) btnDismissAlert.onclick = () => { state.customerRiderAlert = ""; render(); };
-
-        const btnGoOrdersClosed = document.getElementById("btn-go-orders-closed");
-        if (btnGoOrdersClosed) btnGoOrdersClosed.onclick = () => { state.customerTab = "orders"; render(); };
-
-        const tabMenu = document.getElementById("tab-cust-menu");
-        if (tabMenu) tabMenu.onclick = () => { state.customerTab = "menu"; render(); };
-
-        const tabOrders = document.getElementById("tab-cust-orders");
-        if (tabOrders) {
-          tabOrders.onclick = () => {
-            state.customerTab = "orders";
-            render();
-            if (state.trackedOrderDetail) {
-              pollTrackedOrderNow(state.lookupTokenInput || state.trackedOrderDetail.order_number);
-            }
+        const $ = (id) => document.getElementById(id);
+        if ($("tab-cust-menu")) $("tab-cust-menu").onclick = () => { state.customerTab = "menu"; render(); };
+        if ($("tab-cust-orders")) $("tab-cust-orders").onclick = () => { state.customerTab = "orders"; render(); if (state.trackedOrderDetail) pollTrackedOrderNow(state.lookupTokenInput); };
+        if ($("input-menu-search")) $("input-menu-search").oninput = (e) => { state.searchQuery = e.target.value; render(); };
+        document.querySelectorAll(".btn-category").forEach((b) => b.onclick = () => { state.selectedCategory = b.dataset.cat; render(); });
+        document.querySelectorAll(".btn-add-simple").forEach((b) => b.onclick = () => addToCart(state.menu.find((m) => m.sku === b.dataset.sku), []));
+        document.querySelectorAll(".btn-pick-flavor").forEach((b) => b.onclick = () => openFlavorModal(state.menu.find((m) => m.sku === b.dataset.sku)));
+        if ($("btn-cancel-flavor")) $("btn-cancel-flavor").onclick = () => { state.flavorModalItem = null; render(); };
+        document.querySelectorAll(".btn-flavor-choice").forEach((b) => b.onclick = () => {
+          const fl = b.dataset.flavor;
+          const maxC = state.flavorModalItem?.flavor_count || 1;
+          if (state.pickedFlavors.includes(fl)) state.pickedFlavors = state.pickedFlavors.filter((x) => x !== fl);
+          else if (state.pickedFlavors.length < maxC) state.pickedFlavors = [...state.pickedFlavors, fl];
+          else if (maxC === 1) state.pickedFlavors = [fl];
+          render();
+        });
+        if ($("btn-confirm-flavor")) $("btn-confirm-flavor").onclick = () => addToCart(state.flavorModalItem, state.pickedFlavors);
+        if ($("btn-open-checkout")) $("btn-open-checkout").onclick = () => { state.checkoutOpen = true; render(); };
+        if ($("btn-close-checkout")) $("btn-close-checkout").onclick = () => { clearProofPreview(); state.checkoutOpen = false; render(); };
+        document.querySelectorAll(".btn-order-type").forEach((b) => b.onclick = () => { state.checkoutForm.orderType = b.dataset.orderType; render(); });
+        document.querySelectorAll(".btn-pay-method").forEach((b) => b.onclick = () => { state.checkoutForm.paymentMethod = b.dataset.payMethod; render(); });
+        if ($("form-customer-checkout")) {
+          $("form-customer-checkout").oninput = () => {
+            if ($("input-cust-name")) state.checkoutForm.customerName = $("input-cust-name").value;
+            if ($("input-cust-phone")) state.checkoutForm.phone = $("input-cust-phone").value;
+            if ($("select-delivery-loc")) state.checkoutForm.deliveryLocation = $("select-delivery-loc").value;
+            if ($("input-delivery-addr")) state.checkoutForm.deliveryAddress = $("input-delivery-addr").value;
+            if ($("input-pay-ref")) state.checkoutForm.paymentReference = $("input-pay-ref").value;
           };
+          $("form-customer-checkout").onchange = (e) => {
+            if (e.target.id === "input-pay-proof") state.checkoutForm.proofFile = e.target.files?.[0] || null;
+            if (e.target.id === "select-delivery-loc") { state.checkoutForm.deliveryLocation = e.target.value; render(); }
+          };
+          $("form-customer-checkout").onsubmit = handleCustomerCheckoutSubmit;
         }
-
-        const searchInput = document.getElementById("input-menu-search");
-        if (searchInput) {
-          searchInput.oninput = (e) => {
-            state.searchQuery = e.target.value;
-            render();
-            const el = document.getElementById("input-menu-search");
-            if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+        if ($("input-lookup-token")) $("input-lookup-token").oninput = (e) => { state.lookupTokenInput = e.target.value; };
+        if ($("btn-lookup-order")) $("btn-lookup-order").onclick = () => fetchCustomerTracking(state.lookupTokenInput);
+        document.querySelectorAll(".btn-select-history").forEach((b) => b.onclick = () => { state.lookupTokenInput = b.dataset.selectToken; fetchCustomerTracking(b.dataset.selectToken); });
+        if ($("form-staff-login")) {
+          $("form-staff-login").oninput = () => {
+            state.staffEmail = $("input-staff-email")?.value || "";
+            state.staffPassword = $("input-staff-password")?.value || "";
           };
+          $("form-staff-login").onsubmit = staffLogin;
         }
-
-        document.querySelectorAll(".btn-category").forEach((btn) => {
-          btn.onclick = () => { state.selectedCategory = btn.getAttribute("data-cat") || "All"; render(); };
-        });
-
-        document.querySelectorAll(".btn-add-simple").forEach((btn) => {
-          btn.onclick = () => {
-            const sku = btn.getAttribute("data-sku");
-            const item = state.menu.find((m) => m.sku === sku);
-            if (item) addToCart(item, []);
-          };
-        });
-
-        document.querySelectorAll(".btn-pick-flavor").forEach((btn) => {
-          btn.onclick = () => {
-            const sku = btn.getAttribute("data-sku");
-            const item = state.menu.find((m) => m.sku === sku);
-            if (item) openFlavorModal(item);
-          };
-        });
-
-        const btnCancelFlavor = document.getElementById("btn-cancel-flavor");
-        if (btnCancelFlavor) btnCancelFlavor.onclick = () => { state.flavorModalItem = null; state.pickedFlavors = []; render(); };
-
-        document.querySelectorAll(".btn-flavor-choice").forEach((btn) => {
-          btn.onclick = () => {
-            const fl = btn.getAttribute("data-flavor");
-            if (!fl || !isFlavorAvailable(fl)) return;
-            const maxC = state.flavorModalItem ? (state.flavorModalItem.flavor_count || 1) : 1;
-            const activePicked = state.pickedFlavors.filter((x) => isFlavorAvailable(x));
-            if (activePicked.includes(fl)) state.pickedFlavors = activePicked.filter((x) => x !== fl);
-            else if (activePicked.length < maxC) state.pickedFlavors = [...activePicked, fl];
-            else if (maxC === 1) state.pickedFlavors = [fl];
-            render();
-          };
-        });
-
-        const btnConfirmFlavor = document.getElementById("btn-confirm-flavor");
-        if (btnConfirmFlavor) {
-          btnConfirmFlavor.onclick = () => {
-            const validPicked = state.pickedFlavors.filter((x) => isFlavorAvailable(x));
-            if (state.flavorModalItem && validPicked.length > 0) addToCart(state.flavorModalItem, validPicked);
-          };
-        }
-
-        const btnOpenCheckout = document.getElementById("btn-open-checkout");
-        if (btnOpenCheckout) btnOpenCheckout.onclick = () => { state.checkoutError = ""; state.checkoutOpen = true; render(); };
-
-        const btnCloseCheckout = document.getElementById("btn-close-checkout");
-        if (btnCloseCheckout) btnCloseCheckout.onclick = () => { clearProofPreview(); state.checkoutOpen = false; render(); };
-
-        document.querySelectorAll(".btn-cart-qty").forEach((btn) => {
-          btn.onclick = () => updateCartQty(btn.getAttribute("data-cart-key"), Number(btn.getAttribute("data-delta")));
-        });
-
-        document.querySelectorAll(".btn-order-type").forEach((btn) => {
-          btn.onclick = () => { state.checkoutForm.orderType = btn.getAttribute("data-order-type") || "pickup"; render(); };
-        });
-
-        document.querySelectorAll(".btn-pay-method").forEach((btn) => {
-          btn.onclick = () => {
-            const pm = btn.getAttribute("data-pay-method") || "cash";
-            if (state.paymentMethods[pm] && state.paymentMethods[pm].available) {
-              if (!isElectronicMethod(pm)) clearProofPreview();
-              state.checkoutForm.paymentMethod = pm;
-              render();
-            }
-          };
-        });
-
-        const syncCheckoutFields = () => {
-          const n = document.getElementById("input-cust-name");
-          const p = document.getElementById("input-cust-phone");
-          const loc = document.getElementById("select-delivery-loc");
-          const addr = document.getElementById("input-delivery-addr");
-          const ref = document.getElementById("input-pay-ref");
-          const notes = document.getElementById("input-order-notes");
-          if (n) state.checkoutForm.customerName = n.value;
-          if (p) state.checkoutForm.phone = p.value;
-          if (loc) state.checkoutForm.deliveryLocation = loc.value;
-          if (addr) state.checkoutForm.deliveryAddress = addr.value;
-          if (ref) state.checkoutForm.paymentReference = ref.value;
-          if (notes) state.checkoutForm.notes = notes.value;
-        };
-
-        const checkoutFormEl = document.getElementById("form-customer-checkout");
-        if (checkoutFormEl) {
-          checkoutFormEl.oninput = syncCheckoutFields;
-          checkoutFormEl.onchange = (e) => {
-            syncCheckoutFields();
-            if (e.target && e.target.id === "input-pay-proof") {
-              const file = e.target.files && e.target.files[0] ? e.target.files[0] : null;
-              if (file && file.type && !file.type.startsWith("image/")) {
-                state.checkoutError = "Please select a valid image file for your receipt.";
-                e.target.value = "";
-                clearProofPreview();
-                render();
-                return;
-              }
-              if (file && file.size > MAX_PROOF_BYTES) {
-                state.checkoutError = "Receipt image must be 10 MB or smaller.";
-                e.target.value = "";
-                clearProofPreview();
-                render();
-                return;
-              }
-              state.checkoutError = "";
-              clearProofPreview();
-              state.checkoutForm.proofFile = file;
-              state.checkoutForm.proofPreviewUrl = file ? URL.createObjectURL(file) : "";
-              render();
-              return;
-            }
-            if (e.target && e.target.id === "select-delivery-loc") render();
-          };
-          checkoutFormEl.onsubmit = (e) => { syncCheckoutFields(); handleCustomerCheckoutSubmit(e); };
-        }
-
-        const lookupInput = document.getElementById("input-lookup-token");
-        if (lookupInput) lookupInput.oninput = (e) => { state.lookupTokenInput = e.target.value; };
-
-        const btnLookup = document.getElementById("btn-lookup-order");
-        if (btnLookup) btnLookup.onclick = () => fetchCustomerTracking(state.lookupTokenInput);
-
-        document.querySelectorAll(".btn-select-history").forEach((btn) => {
-          btn.onclick = () => {
-            const tok = btn.getAttribute("data-select-token") || "";
-            state.lookupTokenInput = tok;
-            fetchCustomerTracking(tok);
-          };
-        });
-
-        const loginForm = document.getElementById("form-staff-login");
-        if (loginForm) {
-          loginForm.oninput = () => {
-            state.staffEmail = document.getElementById("input-staff-email")?.value || "";
-            state.staffPassword = document.getElementById("input-staff-password")?.value || "";
-          };
-          loginForm.onsubmit = staffLogin;
-        }
-
-        const btnLogout = document.getElementById("btn-staff-logout");
-        if (btnLogout) btnLogout.onclick = staffLogout;
-
-        const btnRefresh = document.getElementById("btn-staff-refresh");
-        if (btnRefresh) btnRefresh.onclick = () => loadStaffOrders(false);
-
-        const btnRiderRefreshGps = document.getElementById("btn-rider-refresh-gps");
-        if (btnRiderRefreshGps) btnRiderRefreshGps.onclick = () => refreshRiderPositionNow(true);
-
-        const stabActive = document.getElementById("stab-active");
-        if (stabActive) stabActive.onclick = () => { state.staffTab = "active"; render(); };
-
-        const stabHistory = document.getElementById("stab-history");
-        if (stabHistory) stabHistory.onclick = () => { state.staffTab = "history"; render(); };
-
-        const stabStock = document.getElementById("stab-stock");
-        if (stabStock) stabStock.onclick = () => { state.staffTab = "stock"; render(); };
-
-        const rtabActive = document.getElementById("rtab-active");
-        if (rtabActive) rtabActive.onclick = () => { state.riderTab = "active"; render(); };
-
-        const rtabHistory = document.getElementById("rtab-history");
-        if (rtabHistory) rtabHistory.onclick = () => { state.riderTab = "history"; render(); };
-
-        document.querySelectorAll(".btn-rider-step").forEach((btn) => {
-          btn.onclick = () => {
-            const ordNum = btn.getAttribute("data-rider-order");
-            const nextStep = btn.getAttribute("data-rider-next");
-            const ord = state.staffOrders.find((o) => String(o.order_number) === String(ordNum));
-            if (ord && nextStep) riderAction(ord, nextStep);
-          };
-        });
-
-        document.querySelectorAll(".btn-copy-loyverse").forEach((btn) => {
-          btn.onclick = () => copyLoyverseOrder(btn, btn.getAttribute("data-loyverse-text") || "");
-        });
-
-        document.querySelectorAll(".input-fee-draft").forEach((inp) => {
-          inp.oninput = () => {
-            const ordNum = inp.getAttribute("data-fee-order");
-            if (ordNum) state.feeDrafts[ordNum] = inp.value;
-          };
-        });
-
-        document.querySelectorAll(".input-verify-note").forEach((inp) => {
-          inp.oninput = () => {
-            const ordNum = inp.getAttribute("data-ref-note");
-            if (ordNum) state.rejectNoteDrafts[ordNum] = inp.value;
-          };
-        });
-
-        document.querySelectorAll(".btn-mark-paid").forEach((btn) => {
-          btn.onclick = () => {
-            const ordNum = btn.getAttribute("data-mark-paid-order");
-            const ord = state.staffOrders.find((o) => String(o.order_number) === String(ordNum));
-            if (ord) staffMarkPaid(ord);
-          };
-        });
-
-        document.querySelectorAll(".btn-decide").forEach((btn) => {
-          btn.onclick = () => {
-            const ordNum = btn.getAttribute("data-decide-order");
-            const accept = btn.getAttribute("data-accept") === "true";
-            const ord = state.staffOrders.find((o) => String(o.order_number) === String(ordNum));
-            if (ord) staffDecide(ord, accept);
-          };
-        });
-
-        document.querySelectorAll(".btn-verify-pay").forEach((btn) => {
-          btn.onclick = () => {
-            const ordNum = btn.getAttribute("data-verify-order");
-            const approve = btn.getAttribute("data-approve") === "true";
-            const ord = state.staffOrders.find((o) => String(o.order_number) === String(ordNum));
-            if (ord) staffVerifyPayment(ord, approve);
-          };
-        });
-
-        document.querySelectorAll(".btn-advance").forEach((btn) => {
-          btn.onclick = () => {
-            const ordNum = btn.getAttribute("data-status-order");
-            const nextStatus = btn.getAttribute("data-next-status");
-            const ord = state.staffOrders.find((o) => String(o.order_number) === String(ordNum));
-            if (ord && nextStatus) staffAdvanceStatus(ord, nextStatus);
-          };
-        });
-
-        const hSearch = document.getElementById("input-history-search");
-        if (hSearch) {
-          hSearch.oninput = (e) => {
-            state.historySearch = e.target.value;
-            render();
-            const el = document.getElementById("input-history-search");
-            if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-          };
-        }
-
-        const hPay = document.getElementById("select-history-payment");
-        if (hPay) hPay.onchange = (e) => { state.historyPaymentFilter = e.target.value; render(); };
-
-        const hStat = document.getElementById("select-history-status");
-        if (hStat) hStat.onchange = (e) => { state.historyStatusFilter = e.target.value; render(); };
-
-        const btnToggleStore = document.getElementById("btn-toggle-store-open");
-        if (btnToggleStore) {
-          btnToggleStore.onclick = () => staffToggleStoreOpen(btnToggleStore.getAttribute("data-next-open") === "true");
-        }
-
-        document.querySelectorAll(".btn-toggle-pm").forEach((btn) => {
-          btn.onclick = () => {
-            const pm = btn.getAttribute("data-pm-method");
-            const nextAvail = btn.getAttribute("data-next-avail") === "true";
-            if (pm) staffTogglePaymentMethod(pm, nextAvail);
-          };
-        });
-
-        document.querySelectorAll(".btn-toggle-flavor").forEach((btn) => {
-          btn.onclick = () => {
-            const fl = btn.getAttribute("data-flavor-name");
-            const nextAvail = btn.getAttribute("data-next-avail") === "true";
-            if (fl) staffToggleFlavor(fl, nextAvail);
-          };
-        });
-
-        document.querySelectorAll(".btn-toggle-stock").forEach((btn) => {
-          btn.onclick = () => {
-            const sku = btn.getAttribute("data-stock-sku");
-            const nextAvail = btn.getAttribute("data-next-avail") === "true";
-            if (sku) staffToggleStock(sku, nextAvail);
-          };
-        });
+        if ($("btn-staff-logout")) $("btn-staff-logout").onclick = staffLogout;
+        if ($("btn-staff-refresh")) $("btn-staff-refresh").onclick = () => loadStaffOrders(false);
+        if ($("btn-rider-refresh-gps")) $("btn-rider-refresh-gps").onclick = () => refreshRiderPositionNow(true);
+        if ($("stab-active")) $("stab-active").onclick = () => { state.staffTab = "active"; render(); };
+        if ($("stab-stock")) $("stab-stock").onclick = () => { state.staffTab = "stock"; render(); };
+        if ($("stab-history")) $("stab-history").onclick = () => { state.staffTab = "history"; render(); };
+        if ($("rtab-active")) $("rtab-active").onclick = () => { state.riderTab = "active"; render(); };
+        if ($("rtab-history")) $("rtab-history").onclick = () => { state.riderTab = "history"; render(); };
+        document.querySelectorAll(".btn-rider-step").forEach((b) => b.onclick = () => riderAction(state.staffOrders.find((o) => String(o.order_number) === b.dataset.riderOrder), b.dataset.riderNext));
+        document.querySelectorAll(".btn-copy-loyverse").forEach((b) => b.onclick = () => copyLoyverseOrder(b, b.dataset.loyverseText || ""));
+        document.querySelectorAll(".input-fee-draft").forEach((inp) => inp.oninput = () => { state.feeDrafts[inp.dataset.feeOrder] = inp.value; });
+        document.querySelectorAll(".btn-mark-paid").forEach((b) => b.onclick = () => staffMarkPaid(state.staffOrders.find((o) => String(o.order_number) === b.dataset.markPaidOrder)));
+        document.querySelectorAll(".btn-decide").forEach((b) => b.onclick = () => staffDecide(state.staffOrders.find((o) => String(o.order_number) === b.dataset.decideOrder), b.dataset.accept === "true"));
+        document.querySelectorAll(".btn-advance").forEach((b) => b.onclick = () => staffAdvanceStatus(state.staffOrders.find((o) => String(o.order_number) === b.dataset.statusOrder), b.dataset.nextStatus));
+        if ($("btn-toggle-store-open")) $("btn-toggle-store-open").onclick = () => staffToggleStoreOpen($("btn-toggle-store-open").dataset.nextOpen === "true");
+        document.querySelectorAll(".btn-toggle-pm").forEach((b) => b.onclick = () => staffTogglePaymentMethod(b.dataset.pmMethod, b.dataset.nextAvail === "true"));
+        document.querySelectorAll(".btn-toggle-flavor").forEach((b) => b.onclick = () => staffToggleFlavor(b.dataset.flavorName, b.dataset.nextAvail === "true"));
+        document.querySelectorAll(".btn-toggle-stock").forEach((b) => b.onclick = () => staffToggleStock(b.dataset.stockSku, b.dataset.nextAvail === "true"));
       }
 
       document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible" && state.trackedOrderDetail) {
-          pollTrackedOrderNow(state.lookupTokenInput || state.trackedOrderDetail.order_number);
-        }
-      });
-
-      window.addEventListener("focus", () => {
-        if (state.trackedOrderDetail) {
-          pollTrackedOrderNow(state.lookupTokenInput || state.trackedOrderDetail.order_number);
-        }
-      });
-
-      window.addEventListener("pagehide", () => {
-        stopRiderGpsTracking();
-        destroyCustomerMap();
-        destroyInspectorMap();
-        if (trackingPollTimer) {
-          clearInterval(trackingPollTimer);
-          trackingPollTimer = null;
-        }
-        if (supabaseClient && state.entryPortal === "cashier" && state.staffSession) {
-          try {
-            supabaseClient.rpc("claim_cashier_slot", { p_release: true });
-          } catch (_e) {}
+        if (document.visibilityState === "visible") {
+          if (state.trackedOrderDetail) pollTrackedOrderNow(state.lookupTokenInput || state.trackedOrderDetail.order_number);
+          if (state.staffSession && state.entryPortal !== "customer") loadStaffOrders(true);
         }
       });
 
