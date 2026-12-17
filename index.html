@@ -7,7 +7,22 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-  <link rel="manifest" href="manifest.json" />
+  <link id="thc-manifest-link" rel="manifest" href="manifest.json" />
+  <script>
+    (function () {
+      const page = (new URLSearchParams(window.location.search).get("page") || "").toLowerCase();
+      const map = {
+        cashier: { href: "manifest-cashier.json", title: "THC Cashier" },
+        rider: { href: "manifest-rider.json", title: "THC Rider" },
+        manager: { href: "manifest-manager.json", title: "THC Manager" }
+      };
+      if (map[page]) {
+        const link = document.getElementById("thc-manifest-link");
+        if (link) link.href = map[page].href;
+        document.title = map[page].title;
+      }
+    })();
+  </script>
   <link rel="apple-touch-icon" href="icon-192.png" />
   <title>THE HANGOVER CHEFS — THC Burger Project PH</title>
   <script src="https://cdn.tailwindcss.com"></script>
