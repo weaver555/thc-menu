@@ -54,7 +54,7 @@
       const DEFAULT_SB_URL = "https://urkfayyrpmgcqfmsgshu.supabase.co";
       const DEFAULT_SB_KEY = "sb_publishable_Z1SYBoavkxWZuq01LM-8eA_2-v-Wuwp";
       const DEFAULT_MESSENGER_URL = "https://www.facebook.com/share/1A1z3P7pya/";
-      // Downtown Maasin City area (near R. Kangleon St / Tomas Oppus St / 4RJQ+MJ2)
+      // Downtown Maasin City fallback center
       const DEFAULT_MAP_CENTER = [10.1325, 124.8448];
       const MAX_PROOF_BYTES = 10 * 1024 * 1024;
 
@@ -424,6 +424,7 @@
         activeRiderOrderNumber: null,
         riderGpsStatus: "GPS standby",
         riderLastCoords: null,
+        riderLastAccuracy: null,
         historySearch: "",
         historyPaymentFilter: "all",
         historyStatusFilter: "all",
@@ -740,6 +741,8 @@
             );
             if (onWayOrder) {
               startRiderGpsTracking(onWayOrder.order_number);
+            } else {
+              refreshRiderPositionNow(false);
             }
           }
         } catch (err) {
@@ -771,10 +774,28 @@
         state.riderGpsStatus = "GPS stopped";
       }
 
-      async function pushRiderLocation(orderNumber, lat, lng, riderStatus) {
+      function getFreshGeoPosition() {
+        return new Promise((resolve, reject) => {
+          if (!("geolocation" in navigator)) {
+            reject(new Error("Geolocation not supported"));
+            return;
+          }
+          navigator.geolocation.getCurrentPosition(
+            (pos) => resolve(pos),
+            (err) => reject(err),
+            { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+          );
+        });
+      }
+
+      async function pushRiderLocation(orderNumber, lat, lng, riderStatus, accuracy) {
         const nowIso = new Date().toISOString();
         state.riderLastCoords = [lat, lng];
-        state.riderGpsStatus = `Live GPS (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+        if (typeof accuracy === "number" && Number.isFinite(accuracy)) {
+          state.riderLastAccuracy = Math.round(accuracy);
+        }
+        const accSuffix = state.riderLastAccuracy ? ` (±${state.riderLastAccuracy}m)` : "";
+        state.riderGpsStatus = `Live GPS (${lat.toFixed(5)}, ${lng.toFixed(5)})${accSuffix}`;
 
         if (orderNumber) {
           state.staffOrders = state.staffOrders.map((o) =>
@@ -799,16 +820,16 @@
               p_lng: lng
             });
             if (error) {
-              state.riderGpsStatus = `GPS local (${lat.toFixed(5)}, ${lng.toFixed(5)}) • Sync note: ${error.message}`;
+              state.riderGpsStatus = `GPS local (${lat.toFixed(5)}, ${lng.toFixed(5)})${accSuffix} • Sync note: ${error.message}`;
             }
-          } catch (err) {
-            state.riderGpsStatus = `GPS local (${lat.toFixed(5)}, ${lng.toFixed(5)}) • Offline/retry`;
+          } catch (_err) {
+            state.riderGpsStatus = `GPS local (${lat.toFixed(5)}, ${lng.toFixed(5)})${accSuffix} • Offline/retry`;
           }
         }
         if (state.entryPortal === "rider" || state.entryPortal === "manager") render();
       }
 
-      function refreshRiderPositionNow() {
+      function refreshRiderPositionNow(pushToActiveOrder = true) {
         if (!("geolocation" in navigator)) {
           state.riderGpsStatus = "Geolocation not supported on this device";
           render();
@@ -816,22 +837,22 @@
         }
         state.riderGpsStatus = "Refreshing GPS fix...";
         render();
-        navigator.geolocation.getCurrentPosition(
-          async (pos) => {
+        getFreshGeoPosition()
+          .then(async (pos) => {
             const lat = pos.coords.latitude;
             const lng = pos.coords.longitude;
-            const targetOrder =
-              state.activeRiderOrderNumber ||
-              state.staffOrders.find((o) => o.order_type === "delivery" && !isHistoryStatus(o.status))?.order_number ||
-              null;
-            await pushRiderLocation(targetOrder, lat, lng, null);
-          },
-          (err) => {
-            state.riderGpsStatus = `GPS error (${err.code}): ${err.message}`;
+            const acc = pos.coords.accuracy;
+            const targetOrder = pushToActiveOrder
+              ? (state.activeRiderOrderNumber ||
+                  state.staffOrders.find((o) => o.order_type === "delivery" && !isHistoryStatus(o.status))?.order_number ||
+                  null)
+              : null;
+            await pushRiderLocation(targetOrder, lat, lng, null, acc);
+          })
+          .catch((err) => {
+            state.riderGpsStatus = `GPS error (${err.code || "err"}): ${err.message}`;
             render();
-          },
-          { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
-        );
+          });
       }
 
       function startRiderGpsTracking(orderNumber) {
@@ -851,26 +872,27 @@
         state.riderGpsStatus = "Acquiring live GPS...";
         render();
 
-        navigator.geolocation.getCurrentPosition(
-          async (pos) => {
+        getFreshGeoPosition()
+          .then(async (pos) => {
             riderLastPushAt = Date.now();
-            await pushRiderLocation(orderNumber, pos.coords.latitude, pos.coords.longitude, null);
-          },
-          () => {},
-          { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 }
-        );
+            await pushRiderLocation(orderNumber, pos.coords.latitude, pos.coords.longitude, null, pos.coords.accuracy);
+          })
+          .catch(() => {});
 
         riderWatchId = navigator.geolocation.watchPosition(
           async (pos) => {
             const lat = pos.coords.latitude;
             const lng = pos.coords.longitude;
             state.riderLastCoords = [lat, lng];
+            if (typeof pos.coords.accuracy === "number") {
+              state.riderLastAccuracy = Math.round(pos.coords.accuracy);
+            }
 
             const now = Date.now();
             if (now - riderLastPushAt < 3000) return;
             riderLastPushAt = now;
 
-            await pushRiderLocation(orderNumber, lat, lng, null);
+            await pushRiderLocation(orderNumber, lat, lng, null, pos.coords.accuracy);
           },
           (err) => {
             state.riderGpsStatus = `GPS warning (${err.code}): ${err.message}`;
@@ -884,11 +906,20 @@
         const ordNum = String(order.order_number);
 
         if (nextRiderStatus === "received") {
+          let freshCoords = state.riderLastCoords;
+          try {
+            const pos = await getFreshGeoPosition();
+            freshCoords = [pos.coords.latitude, pos.coords.longitude];
+            state.riderLastCoords = freshCoords;
+            if (typeof pos.coords.accuracy === "number") state.riderLastAccuracy = Math.round(pos.coords.accuracy);
+          } catch (_e) {}
+
           if (supabaseClient && state.liveMode) {
             try {
               const { error } = await supabaseClient.rpc("rider_update_delivery", {
                 p_order_number: ordNum,
-                p_rider_status: "received"
+                p_rider_status: "received",
+                ...(freshCoords ? { p_lat: freshCoords[0], p_lng: freshCoords[1] } : {})
               });
               if (error) throw error;
               await loadStaffOrders();
@@ -900,7 +931,13 @@
           setToast("Delivery #" + ordNum + " accepted! Customer notified.");
         } else if (nextRiderStatus === "on_the_way") {
           startRiderGpsTracking(ordNum);
-          const initCoords = state.riderLastCoords || DEFAULT_MAP_CENTER;
+          let initCoords = state.riderLastCoords || DEFAULT_MAP_CENTER;
+          try {
+            const pos = await getFreshGeoPosition();
+            initCoords = [pos.coords.latitude, pos.coords.longitude];
+            state.riderLastCoords = initCoords;
+            if (typeof pos.coords.accuracy === "number") state.riderLastAccuracy = Math.round(pos.coords.accuracy);
+          } catch (_e) {}
 
           if (supabaseClient && state.liveMode) {
             try {
@@ -1895,8 +1932,8 @@
                       </div>
                       <div id="customer-rider-map" class="w-full h-64 rounded-xl overflow-hidden border border-stone-800 z-10"></div>
                       <div class="text-[11px] text-stone-400 flex justify-between gap-2">
-                        <span>${hasLiveCoords ? `🛵 ${Number(activeTracked.rider_lat).toFixed(5)}, ${Number(activeTracked.rider_lng).toFixed(5)}` : "🛵 Maasin City Map"}</span>
-                        <span>${activeTracked.rider_updated_at ? "Updated " + new Date(activeTracked.rider_updated_at).toLocaleTimeString() : "Awaiting GPS ping"}</span>
+                        <span>${hasLiveCoords ? `🛵 ${Number(activeTracked.rider_lat).toFixed(5)}, ${Number(activeTracked.rider_lng).toFixed(5)}` : `🛵 Fallback (${DEFAULT_MAP_CENTER[0]}, ${DEFAULT_MAP_CENTER[1]})`}</span>
+                        <span>${activeTracked.rider_updated_at ? "Ping " + new Date(activeTracked.rider_updated_at).toLocaleTimeString() : (hasLiveCoords ? "Live coords" : "Awaiting GPS ping")}</span>
                       </div>
                     </div>
                   ` : ""}
@@ -2880,7 +2917,7 @@
         if (btnRefresh) btnRefresh.onclick = () => loadStaffOrders(false);
 
         const btnRiderRefreshGps = document.getElementById("btn-rider-refresh-gps");
-        if (btnRiderRefreshGps) btnRiderRefreshGps.onclick = refreshRiderPositionNow;
+        if (btnRiderRefreshGps) btnRiderRefreshGps.onclick = () => refreshRiderPositionNow(true);
 
         const stabActive = document.getElementById("stab-active");
         if (stabActive) stabActive.onclick = () => { state.staffTab = "active"; render(); };
