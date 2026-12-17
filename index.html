@@ -47,12 +47,14 @@
         ORDERS: "thc_customer_orders",
         SB_URL: "thc_sb_url",
         SB_KEY: "thc_sb_anon_key",
-        MESSENGER_URL: "thc_messenger_url"
+        MESSENGER_URL: "thc_messenger_url",
+        FLAVORS: "thc_wing_flavor_availability"
       };
 
       const DEFAULT_SB_URL = "https://urkfayyrpmgcqfmsgshu.supabase.co";
       const DEFAULT_SB_KEY = "sb_publishable_Z1SYBoavkxWZuq01LM-8eA_2-v-Wuwp";
       const DEFAULT_MESSENGER_URL = "https://www.facebook.com/share/1A1z3P7pya/";
+      // Downtown Maasin City area (near R. Kangleon St / Tomas Oppus St / 4RJQ+MJ2)
       const DEFAULT_MAP_CENTER = [10.1325, 124.8448];
       const MAX_PROOF_BYTES = 10 * 1024 * 1024;
 
@@ -60,6 +62,14 @@
         "Original", "Buffalo", "Cheesy", "Volcano", "Creamy",
         "Buttered Garlic", "Yangnyeom", "Jack Daniels", "Snow Cheese"
       ];
+
+      function buildDefaultFlavorAvailability() {
+        const map = {};
+        WING_FLAVORS.forEach((fl) => {
+          map[fl] = true;
+        });
+        return map;
+      }
 
       const DELIVERY_LOCATIONS = [
         { name: "Maasin", fee: 30 }, { name: "Pacu", fee: 40 }, { name: "Kanturing", fee: 40 },
@@ -162,6 +172,19 @@
         try { localStorage.setItem(key, JSON.stringify(value)); } catch (_err) {}
       }
 
+      function loadInitialFlavors() {
+        const base = buildDefaultFlavorAvailability();
+        const saved = readJsonStorage(STORAGE_KEYS.FLAVORS, null);
+        if (saved && typeof saved === "object") {
+          WING_FLAVORS.forEach((fl) => {
+            if (Object.prototype.hasOwnProperty.call(saved, fl)) {
+              base[fl] = saved[fl] !== false;
+            }
+          });
+        }
+        return base;
+      }
+
       function escapeHtml(str) {
         return String(str ?? "")
           .replace(/&/g, "&amp;")
@@ -198,6 +221,16 @@
 
       function isOrderPaid(order) {
         return String(order?.payment_status || "").toLowerCase() === "paid";
+      }
+
+      function isFlavorAvailable(flavor) {
+        return state.flavorAvailability[flavor] !== false;
+      }
+
+      function hasValidCoords(lat, lng) {
+        const nLat = Number(lat);
+        const nLng = Number(lng);
+        return Number.isFinite(nLat) && Number.isFinite(nLng) && Math.abs(nLat) <= 90 && Math.abs(nLng) <= 180 && !(nLat === 0 && nLng === 0);
       }
 
       function resolveProofUrl(order) {
@@ -346,6 +379,7 @@
         selectedCategory: "All",
         searchQuery: "",
         menu: MENU_ITEMS.map((i) => ({ ...i })),
+        flavorAvailability: loadInitialFlavors(),
         cart: [],
         flavorModalItem: null,
         pickedFlavors: [],
@@ -473,6 +507,7 @@
           }
           await loadStoreStatus();
           await syncPublicMenuAvailability();
+          await syncPublicFlavorAvailability();
           await loadPublicPaymentMethods();
           if (!silent) render();
         } catch (_err) {
@@ -533,6 +568,42 @@
             return item;
           });
         } catch (_err) {}
+      }
+
+      async function syncPublicFlavorAvailability() {
+        if (!supabaseClient) return;
+        try {
+          const { data, error } = await supabaseClient.rpc("public_flavor_availability");
+          if (error || !Array.isArray(data)) return;
+          const next = { ...state.flavorAvailability };
+          data.forEach((row) => {
+            const name = row?.flavor || row?.name;
+            if (name && Object.prototype.hasOwnProperty.call(next, name)) {
+              next[name] = row.available !== false;
+            }
+          });
+          state.flavorAvailability = next;
+          writeJsonStorage(STORAGE_KEYS.FLAVORS, next);
+        } catch (_err) {}
+      }
+
+      async function staffToggleFlavor(flavor, nextAvail) {
+        if (!Object.prototype.hasOwnProperty.call(state.flavorAvailability, flavor)) return;
+        if (supabaseClient && state.liveMode) {
+          try {
+            const { error } = await supabaseClient.rpc("staff_set_flavor_availability", {
+              p_flavor: flavor,
+              p_available: nextAvail
+            });
+            if (error) throw error;
+          } catch (_err) {}
+        }
+        state.flavorAvailability = { ...state.flavorAvailability, [flavor]: nextAvail };
+        writeJsonStorage(STORAGE_KEYS.FLAVORS, state.flavorAvailability);
+        if (!nextAvail && state.pickedFlavors.includes(flavor)) {
+          state.pickedFlavors = state.pickedFlavors.filter((f) => f !== flavor);
+        }
+        setToast(flavor + " is now " + (nextAvail ? "Available" : "Sold Out") + ".");
       }
 
       async function loadPublicPaymentMethods() {
@@ -664,7 +735,8 @@
               (o) =>
                 o.order_type === "delivery" &&
                 !isHistoryStatus(o.status) &&
-                String(o.rider_status || "").toLowerCase() === "on_the_way"
+                (["on_the_way", "on the way"].includes(String(o.rider_status || "").toLowerCase()) ||
+                  String(o.status || "").toLowerCase() === "out_for_delivery")
             );
             if (onWayOrder) {
               startRiderGpsTracking(onWayOrder.order_number);
@@ -699,6 +771,69 @@
         state.riderGpsStatus = "GPS stopped";
       }
 
+      async function pushRiderLocation(orderNumber, lat, lng, riderStatus) {
+        const nowIso = new Date().toISOString();
+        state.riderLastCoords = [lat, lng];
+        state.riderGpsStatus = `Live GPS (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+
+        if (orderNumber) {
+          state.staffOrders = state.staffOrders.map((o) =>
+            String(o.order_number) === String(orderNumber)
+              ? {
+                  ...o,
+                  rider_lat: lat,
+                  rider_lng: lng,
+                  rider_updated_at: nowIso,
+                  ...(riderStatus ? { rider_status: riderStatus } : {})
+                }
+              : o
+          );
+        }
+
+        if (supabaseClient && state.liveMode && orderNumber) {
+          try {
+            const { error } = await supabaseClient.rpc("rider_update_delivery", {
+              p_order_number: String(orderNumber),
+              p_rider_status: riderStatus || null,
+              p_lat: lat,
+              p_lng: lng
+            });
+            if (error) {
+              state.riderGpsStatus = `GPS local (${lat.toFixed(5)}, ${lng.toFixed(5)}) • Sync note: ${error.message}`;
+            }
+          } catch (err) {
+            state.riderGpsStatus = `GPS local (${lat.toFixed(5)}, ${lng.toFixed(5)}) • Offline/retry`;
+          }
+        }
+        if (state.entryPortal === "rider" || state.entryPortal === "manager") render();
+      }
+
+      function refreshRiderPositionNow() {
+        if (!("geolocation" in navigator)) {
+          state.riderGpsStatus = "Geolocation not supported on this device";
+          render();
+          return;
+        }
+        state.riderGpsStatus = "Refreshing GPS fix...";
+        render();
+        navigator.geolocation.getCurrentPosition(
+          async (pos) => {
+            const lat = pos.coords.latitude;
+            const lng = pos.coords.longitude;
+            const targetOrder =
+              state.activeRiderOrderNumber ||
+              state.staffOrders.find((o) => o.order_type === "delivery" && !isHistoryStatus(o.status))?.order_number ||
+              null;
+            await pushRiderLocation(targetOrder, lat, lng, null);
+          },
+          (err) => {
+            state.riderGpsStatus = `GPS error (${err.code}): ${err.message}`;
+            render();
+          },
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+        );
+      }
+
       function startRiderGpsTracking(orderNumber) {
         state.activeRiderOrderNumber = String(orderNumber);
         requestScreenWakeLock();
@@ -716,40 +851,32 @@
         state.riderGpsStatus = "Acquiring live GPS...";
         render();
 
+        navigator.geolocation.getCurrentPosition(
+          async (pos) => {
+            riderLastPushAt = Date.now();
+            await pushRiderLocation(orderNumber, pos.coords.latitude, pos.coords.longitude, null);
+          },
+          () => {},
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 }
+        );
+
         riderWatchId = navigator.geolocation.watchPosition(
           async (pos) => {
             const lat = pos.coords.latitude;
             const lng = pos.coords.longitude;
             state.riderLastCoords = [lat, lng];
-            state.riderGpsStatus = `Live GPS active (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
 
             const now = Date.now();
-            if (now - riderLastPushAt < 3500) return;
+            if (now - riderLastPushAt < 3000) return;
             riderLastPushAt = now;
 
-            state.staffOrders = state.staffOrders.map((o) =>
-              String(o.order_number) === String(orderNumber)
-                ? { ...o, rider_lat: lat, rider_lng: lng, rider_updated_at: new Date().toISOString() }
-                : o
-            );
-
-            if (supabaseClient && state.liveMode) {
-              try {
-                await supabaseClient.rpc("rider_update_delivery", {
-                  p_order_number: String(orderNumber),
-                  p_rider_status: null,
-                  p_lat: lat,
-                  p_lng: lng
-                });
-              } catch (_err) {}
-            }
-            if (state.entryPortal === "rider" || state.entryPortal === "manager") render();
+            await pushRiderLocation(orderNumber, lat, lng, null);
           },
           (err) => {
-            state.riderGpsStatus = "GPS warning: " + err.message;
+            state.riderGpsStatus = `GPS warning (${err.code}): ${err.message}`;
             if (state.entryPortal === "rider") render();
           },
-          { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
         );
       }
 
@@ -813,9 +940,9 @@
       function applyTrackedOrderUpdate(updated) {
         const prev = state.trackedOrderDetail || {};
         const prevRiderStatus = prev.rider_status || "";
-        const nextRiderStatus = updated.rider_status || "";
+        const nextRiderStatus = updated.rider_status !== undefined ? (updated.rider_status || "") : prevRiderStatus;
         const prevOrderStatus = prev.status || "";
-        const nextOrderStatus = updated.status || "";
+        const nextOrderStatus = updated.status !== undefined ? (updated.status || "") : prevOrderStatus;
 
         state.trackedOrderDetail = { ...prev, ...updated };
 
@@ -868,11 +995,14 @@
               p_tracking_token: tokenOrNumber || String(orderNumber)
             });
             if (!error && data) {
-              applyTrackedOrderUpdate(data);
-              render();
+              const row = Array.isArray(data) ? data[0] : data;
+              if (row) {
+                applyTrackedOrderUpdate(row);
+                render();
+              }
             }
           } catch (_e) {}
-        }, 9000);
+        }, 7000);
       }
 
       function mountOrUpdateCustomerMap() {
@@ -883,8 +1013,8 @@
           return;
         }
 
-        const lat = Number(ord.rider_lat) || DEFAULT_MAP_CENTER[0];
-        const lng = Number(ord.rider_lng) || DEFAULT_MAP_CENTER[1];
+        const lat = hasValidCoords(ord.rider_lat, ord.rider_lng) ? Number(ord.rider_lat) : DEFAULT_MAP_CENTER[0];
+        const lng = hasValidCoords(ord.rider_lat, ord.rider_lng) ? Number(ord.rider_lng) : DEFAULT_MAP_CENTER[1];
         const coords = [lat, lng];
 
         const riderIcon = L.divIcon({
@@ -916,8 +1046,9 @@
           return;
         }
 
-        const focusCoords = (activeDeliveries[0] && activeDeliveries[0].rider_lat && activeDeliveries[0].rider_lng)
-          ? [Number(activeDeliveries[0].rider_lat), Number(activeDeliveries[0].rider_lng)]
+        const firstWithCoords = activeDeliveries.find((d) => hasValidCoords(d.rider_lat, d.rider_lng));
+        const focusCoords = firstWithCoords
+          ? [Number(firstWithCoords.rider_lat), Number(firstWithCoords.rider_lng)]
           : DEFAULT_MAP_CENTER;
 
         if (!inspectorMapInstance || !mapEl._leaflet_id) {
@@ -937,8 +1068,8 @@
         inspectorMarkers = [];
 
         activeDeliveries.forEach((ord) => {
-          const lat = Number(ord.rider_lat) || focusCoords[0];
-          const lng = Number(ord.rider_lng) || focusCoords[1];
+          const lat = hasValidCoords(ord.rider_lat, ord.rider_lng) ? Number(ord.rider_lat) : focusCoords[0];
+          const lng = hasValidCoords(ord.rider_lat, ord.rider_lng) ? Number(ord.rider_lng) : focusCoords[1];
           const riderName = (ord.rider_email || "Rider").split("@")[0];
           const label = `#${ord.order_number} • ${riderName}`;
           const rIcon = L.divIcon({
@@ -963,7 +1094,12 @@
           setToast(state.closedMessage + " — " + state.scheduleNote);
           return;
         }
-        const flavorString = item.requires_flavor ? flavorsArray.join(", ") : "";
+        const validFlavors = flavorsArray.filter((fl) => isFlavorAvailable(fl));
+        if (item.requires_flavor && validFlavors.length === 0) {
+          setToast("Selected wing flavor is currently sold out.");
+          return;
+        }
+        const flavorString = item.requires_flavor ? validFlavors.join(", ") : "";
         const cartKey = item.sku + "::" + flavorString;
         const existing = state.cart.find((c) => c.cartKey === cartKey);
         if (existing) {
@@ -1671,11 +1807,12 @@
           const isDeliveryTracked = activeTracked && activeTracked.order_type === "delivery";
           const oStat = String(activeTracked?.status || "").toLowerCase();
           const rStat = String(activeTracked?.rider_status || "").toLowerCase();
+          const hasLiveCoords = activeTracked && hasValidCoords(activeTracked.rider_lat, activeTracked.rider_lng);
 
           let grabStep = 1;
           if (["confirmed", "preparing"].includes(oStat)) grabStep = 2;
           if (oStat === "ready" && (!rStat || rStat === "unassigned" || rStat === "received")) grabStep = 3;
-          if (oStat === "out_for_delivery" || rStat === "on_the_way") grabStep = 4;
+          if (["out_for_delivery", "on the way", "rider assigned"].includes(oStat) || ["on_the_way", "on the way"].includes(rStat)) grabStep = 4;
           if (["completed", "delivered"].includes(oStat) || rStat === "done") grabStep = 5;
 
           const grabSteps = [
@@ -1685,6 +1822,16 @@
             { step: 4, label: isDeliveryTracked ? "Rider Incoming" : "Collected" },
             { step: 5, label: "Delivered" }
           ];
+
+          const mapStageLabel = rStat === "done" || ["completed", "delivered"].includes(oStat)
+            ? "Arrived / Delivered"
+            : (rStat === "on_the_way" || ["out_for_delivery", "on the way", "rider assigned"].includes(oStat))
+              ? "Rider Incoming"
+              : rStat === "received"
+                ? "Rider Picked Up Food"
+                : oStat === "ready"
+                  ? "Food Ready • Assigning Rider"
+                  : "Preparing Food";
 
           return `
             <div class="space-y-4">
@@ -1744,22 +1891,12 @@
                     <div class="rounded-xl bg-stone-950 border border-sky-500/40 p-3 space-y-2">
                       <div class="flex items-center justify-between text-xs">
                         <span class="font-extrabold text-sky-300 uppercase tracking-wide">🛵 Live Rider Map</span>
-                        <span class="font-bold text-amber-300">
-                          ${rStat === "on_the_way"
-                            ? "Rider Incoming"
-                            : rStat === "received"
-                              ? "Rider Picked Up Food"
-                              : rStat === "done"
-                                ? "Arrived / Delivered"
-                                : oStat === "ready"
-                                  ? "Food Ready • Assigning Rider"
-                                  : "Preparing Food"}
-                        </span>
+                        <span class="font-bold text-amber-300">${escapeHtml(mapStageLabel)}</span>
                       </div>
                       <div id="customer-rider-map" class="w-full h-64 rounded-xl overflow-hidden border border-stone-800 z-10"></div>
-                      <div class="text-[11px] text-stone-400 flex justify-between">
-                        <span>🛵 Live Rider Location</span>
-                        <span>${activeTracked.rider_updated_at ? "Updated " + new Date(activeTracked.rider_updated_at).toLocaleTimeString() : "Waiting for rider GPS"}</span>
+                      <div class="text-[11px] text-stone-400 flex justify-between gap-2">
+                        <span>${hasLiveCoords ? `🛵 ${Number(activeTracked.rider_lat).toFixed(5)}, ${Number(activeTracked.rider_lng).toFixed(5)}` : "🛵 Maasin City Map"}</span>
+                        <span>${activeTracked.rider_updated_at ? "Updated " + new Date(activeTracked.rider_updated_at).toLocaleTimeString() : "Awaiting GPS ping"}</span>
                       </div>
                     </div>
                   ` : ""}
@@ -1909,9 +2046,14 @@
 
         return `
           <div class="space-y-4">
-            <div class="rounded-2xl bg-stone-900 border border-sky-500/40 p-3.5 text-xs space-y-0.5">
-              <div class="font-extrabold text-sky-300 uppercase">🛵 Active Rider Mode (${escapeHtml(state.staffSession.user.email)})</div>
-              <div class="text-stone-300">${escapeHtml(state.riderGpsStatus)}</div>
+            <div class="rounded-2xl bg-stone-900 border border-sky-500/40 p-3.5 text-xs flex items-center justify-between gap-3">
+              <div class="space-y-0.5 min-w-0">
+                <div class="font-extrabold text-sky-300 uppercase truncate">🛵 Active Rider Mode (${escapeHtml(state.staffSession.user.email)})</div>
+                <div class="text-stone-300">${escapeHtml(state.riderGpsStatus)}</div>
+              </div>
+              <button type="button" id="btn-rider-refresh-gps" class="tap-target px-3.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-stone-950 font-extrabold text-xs shrink-0">
+                Refresh GPS
+              </button>
             </div>
 
             <div class="grid grid-cols-2 gap-2">
@@ -2302,6 +2444,26 @@
               </div>
             </div>
 
+            <div class="rounded-2xl bg-stone-900 border border-amber-500/30 p-4 space-y-2.5">
+              <div class="text-xs uppercase tracking-wider font-extrabold text-amber-400">Wing Flavors Availability</div>
+              <p class="text-xs text-stone-400">Mark sold-out flavors so customers cannot pick them in the flavor modal.</p>
+              <div class="divide-y divide-stone-800">
+                ${WING_FLAVORS.map((fl) => {
+                  const avail = isFlavorAvailable(fl);
+                  return `
+                    <div class="py-2.5 flex items-center justify-between gap-3">
+                      <div class="text-sm font-bold text-white">${escapeHtml(fl)}</div>
+                      <button type="button" data-flavor-name="${escapeHtml(fl)}" data-next-avail="${!avail}" class="btn-toggle-flavor tap-target px-3.5 rounded-xl text-xs font-extrabold ${
+                        avail ? "bg-emerald-700 text-white" : "bg-stone-800 text-rose-300 border border-rose-800/60"
+                      }">
+                        ${avail ? "Available" : "Sold Out"}
+                      </button>
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            </div>
+
             <div class="rounded-2xl bg-stone-900 border border-stone-800 divide-y divide-stone-800">
               ${state.menu.map((item) => `
                 <div class="p-3.5 flex items-center justify-between gap-3">
@@ -2325,6 +2487,9 @@
         const item = state.flavorModalItem;
         if (!item) return "";
         const maxCount = item.flavor_count || 1;
+        const availableFlavorCount = WING_FLAVORS.filter((fl) => isFlavorAvailable(fl)).length;
+        const canAdd = availableFlavorCount > 0 && state.pickedFlavors.length > 0;
+
         return `
           <div class="fixed inset-0 z-40 bg-black/80 flex items-end sm:items-center justify-center p-3">
             <div class="w-full max-w-md rounded-2xl bg-stone-900 border border-amber-500/40 p-5 space-y-4">
@@ -2333,22 +2498,33 @@
                 <h3 class="text-lg font-extrabold text-white">${escapeHtml(item.name)} — ${formatPeso(item.price)}</h3>
                 <p class="text-xs text-stone-400">Selected: ${state.pickedFlavors.length} / ${maxCount}</p>
               </div>
+              ${availableFlavorCount === 0 ? `
+                <div class="rounded-xl bg-rose-950/60 border border-rose-700/60 p-3 text-xs text-rose-200 font-semibold">
+                  All wing flavors are currently sold out.
+                </div>
+              ` : ""}
               <div class="grid grid-cols-2 gap-2">
                 ${WING_FLAVORS.map((fl) => {
-                  const selected = state.pickedFlavors.includes(fl);
+                  const avail = isFlavorAvailable(fl);
+                  const selected = avail && state.pickedFlavors.includes(fl);
                   return `
-                    <button data-flavor="${escapeHtml(fl)}" class="btn-flavor-choice tap-target px-3 rounded-xl text-xs font-bold border ${
-                      selected ? "bg-amber-500 text-stone-950 border-amber-300" : "bg-stone-950 text-stone-200 border-stone-700"
+                    <button type="button" data-flavor="${escapeHtml(fl)}" ${!avail ? "disabled" : ""} class="btn-flavor-choice tap-target px-3 py-2 rounded-xl text-xs font-bold border flex flex-col items-center justify-center gap-0.5 ${
+                      !avail
+                        ? "bg-stone-950/60 text-stone-500 border-stone-800 cursor-not-allowed opacity-60"
+                        : selected
+                          ? "bg-amber-500 text-stone-950 border-amber-300"
+                          : "bg-stone-950 text-stone-200 border-stone-700"
                     }">
-                      ${escapeHtml(fl)}
+                      <span>${escapeHtml(fl)}</span>
+                      ${!avail ? `<span class="text-[10px] text-rose-400 font-extrabold">Sold Out</span>` : ""}
                     </button>
                   `;
                 }).join("")}
               </div>
               <div class="flex gap-2 pt-2">
                 <button id="btn-cancel-flavor" class="tap-target flex-1 rounded-xl bg-stone-800 text-stone-200 font-bold text-sm">Cancel</button>
-                <button id="btn-confirm-flavor" ${state.pickedFlavors.length === 0 ? "disabled" : ""} class="tap-target flex-1 rounded-xl ${
-                  state.pickedFlavors.length === 0 ? "bg-stone-700 text-stone-400 cursor-not-allowed" : "bg-amber-500 hover:bg-amber-400 text-stone-950"
+                <button id="btn-confirm-flavor" ${!canAdd ? "disabled" : ""} class="tap-target flex-1 rounded-xl ${
+                  !canAdd ? "bg-stone-700 text-stone-400 cursor-not-allowed" : "bg-amber-500 hover:bg-amber-400 text-stone-950"
                 } font-extrabold text-sm">
                   Add Item
                 </button>
@@ -2583,10 +2759,11 @@
         document.querySelectorAll(".btn-flavor-choice").forEach((btn) => {
           btn.onclick = () => {
             const fl = btn.getAttribute("data-flavor");
+            if (!fl || !isFlavorAvailable(fl)) return;
             const maxC = state.flavorModalItem ? (state.flavorModalItem.flavor_count || 1) : 1;
-            if (!fl) return;
-            if (state.pickedFlavors.includes(fl)) state.pickedFlavors = state.pickedFlavors.filter((x) => x !== fl);
-            else if (state.pickedFlavors.length < maxC) state.pickedFlavors = [...state.pickedFlavors, fl];
+            const activePicked = state.pickedFlavors.filter((x) => isFlavorAvailable(x));
+            if (activePicked.includes(fl)) state.pickedFlavors = activePicked.filter((x) => x !== fl);
+            else if (activePicked.length < maxC) state.pickedFlavors = [...activePicked, fl];
             else if (maxC === 1) state.pickedFlavors = [fl];
             render();
           };
@@ -2595,7 +2772,8 @@
         const btnConfirmFlavor = document.getElementById("btn-confirm-flavor");
         if (btnConfirmFlavor) {
           btnConfirmFlavor.onclick = () => {
-            if (state.flavorModalItem && state.pickedFlavors.length > 0) addToCart(state.flavorModalItem, state.pickedFlavors);
+            const validPicked = state.pickedFlavors.filter((x) => isFlavorAvailable(x));
+            if (state.flavorModalItem && validPicked.length > 0) addToCart(state.flavorModalItem, validPicked);
           };
         }
 
@@ -2701,6 +2879,9 @@
         const btnRefresh = document.getElementById("btn-staff-refresh");
         if (btnRefresh) btnRefresh.onclick = () => loadStaffOrders(false);
 
+        const btnRiderRefreshGps = document.getElementById("btn-rider-refresh-gps");
+        if (btnRiderRefreshGps) btnRiderRefreshGps.onclick = refreshRiderPositionNow;
+
         const stabActive = document.getElementById("stab-active");
         if (stabActive) stabActive.onclick = () => { state.staffTab = "active"; render(); };
 
@@ -2804,6 +2985,14 @@
             const pm = btn.getAttribute("data-pm-method");
             const nextAvail = btn.getAttribute("data-next-avail") === "true";
             if (pm) staffTogglePaymentMethod(pm, nextAvail);
+          };
+        });
+
+        document.querySelectorAll(".btn-toggle-flavor").forEach((btn) => {
+          btn.onclick = () => {
+            const fl = btn.getAttribute("data-flavor-name");
+            const nextAvail = btn.getAttribute("data-next-avail") === "true";
+            if (fl) staffToggleFlavor(fl, nextAvail);
           };
         });
 
