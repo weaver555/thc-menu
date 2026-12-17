@@ -2522,21 +2522,26 @@
               </div>
             </div>
 
-            <div class="rounded-2xl bg-stone-900 border border-amber-500/30 p-4 space-y-2.5">
-              <div class="text-xs uppercase tracking-wider font-extrabold text-amber-400">Wing Flavors Availability</div>
-              <p class="text-xs text-stone-400">Mark sold-out flavors so customers cannot pick them in the flavor modal.</p>
-              <div class="divide-y divide-stone-800">
+            <div class="rounded-2xl bg-stone-900 border border-amber-500/30 p-4 space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <div class="text-xs uppercase tracking-wider font-extrabold text-amber-400">Wing Flavors Availability</div>
+                <span class="text-[11px] text-stone-400">Tap a flavor to toggle Available / Sold Out</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
                 ${WING_FLAVORS.map((fl) => {
                   const avail = isFlavorAvailable(fl);
                   return `
-                    <div class="py-2.5 flex items-center justify-between gap-3">
-                      <div class="text-sm font-bold text-white">${escapeHtml(fl)}</div>
-                      <button type="button" data-flavor-name="${escapeHtml(fl)}" data-next-avail="${!avail}" class="btn-toggle-flavor tap-target px-3.5 rounded-xl text-xs font-extrabold ${
-                        avail ? "bg-emerald-700 text-white" : "bg-stone-800 text-rose-300 border border-rose-800/60"
+                    <button type="button" data-flavor-name="${escapeHtml(fl)}" data-next-avail="${!avail}"
+                      class="btn-toggle-flavor tap-target px-3 py-2.5 rounded-xl text-xs font-bold border flex flex-col items-center justify-center gap-0.5 ${
+                        avail
+                          ? "bg-stone-950 text-white border-emerald-600/60 hover:border-emerald-400"
+                          : "bg-stone-950/60 text-stone-500 border-rose-800/60"
                       }">
+                      <span>${escapeHtml(fl)}</span>
+                      <span class="text-[10px] font-extrabold ${avail ? "text-emerald-400" : "text-rose-400"}">
                         ${avail ? "Available" : "Sold Out"}
-                      </button>
-                    </div>
+                      </span>
+                    </button>
                   `;
                 }).join("")}
               </div>
