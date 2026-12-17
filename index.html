@@ -7,6 +7,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
   <title>THE HANGOVER CHEFS — THC Burger Project PH</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -58,6 +60,41 @@
 <body class="bg-[#12100e] text-[#f8f5ef]">
   <div id="app"></div>
 
+  <div id="thc-install-banner" style="display:none;" class="fixed top-2 right-2 z-50">
+    <button id="thc-install-btn" type="button"
+      class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-xs shadow-lg border border-amber-300">
+      Install App
+    </button>
+  </div>
+
+  <div id="thc-ios-modal" style="display:none;" class="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
+    <div class="w-full max-w-sm rounded-2xl bg-stone-900 border border-amber-500/40 p-5 space-y-3 text-sm text-stone-200">
+      <div class="flex items-center justify-between">
+        <h3 class="font-extrabold text-white text-base">Install THC Menu on iPhone</h3>
+        <button id="thc-ios-close" type="button" class="px-2.5 py-1 rounded-lg bg-stone-800 text-xs font-bold text-stone-300">Close</button>
+      </div>
+      <ol class="list-decimal list-inside space-y-1.5 text-xs text-stone-300">
+        <li>Open this page in <strong>Safari</strong> (not Messenger).</li>
+        <li>Tap the <strong>Share</strong> button at the bottom of Safari.</li>
+        <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+        <li>Tap <strong>Add</strong> in the top-right corner.</li>
+      </ol>
+    </div>
+  </div>
+
+  <div id="thc-update-banner" style="display:none;" class="fixed bottom-20 inset-x-3 z-50 flex justify-center">
+    <div class="w-full max-w-md rounded-2xl bg-amber-500 text-stone-950 p-3.5 shadow-xl border border-amber-300 flex items-center justify-between gap-3">
+      <div class="text-xs font-bold leading-tight">
+        <div class="font-extrabold uppercase">Update Available</div>
+        <div>A newer version of THC Menu is ready.</div>
+      </div>
+      <button id="thc-update-now-btn" type="button"
+        class="px-3.5 py-2 rounded-xl bg-stone-950 text-amber-400 font-extrabold text-xs shrink-0">
+        Update Now
+      </button>
+    </div>
+  </div>
+
   <script>
     (function () {
       const STORAGE_KEYS = {
@@ -71,7 +108,7 @@
       const DEFAULT_SB_URL = "https://urkfayyrpmgcqfmsgshu.supabase.co";
       const DEFAULT_SB_KEY = "sb_publishable_Z1SYBoavkxWZuq01LM-8eA_2-v-Wuwp";
       const DEFAULT_MESSENGER_URL = "https://www.facebook.com/share/1A1z3P7pya/";
-      const DEFAULT_MAP_CENTER = [10.1325, 124.8448]; // Maasin City center
+      const DEFAULT_MAP_CENTER = [10.1325, 124.8448];
       const MAX_PROOF_BYTES = 10 * 1024 * 1024;
 
       const WING_FLAVORS = [
@@ -636,7 +673,6 @@
             .subscribe();
         }
         if (!staffPollTimer) {
-          // Cross-browser backup poll for phones where background WebSockets sleep
           staffPollTimer = setInterval(() => {
             if (document.visibilityState === "visible" && state.staffSession && state.entryPortal !== "customer") {
               loadStaffOrders(true);
@@ -974,15 +1010,6 @@
         setToast("Added " + item.name + (flavorString ? " (" + flavorString + ")" : ""));
       }
 
-      function updateCartQty(cartKey, delta) {
-        const idx = state.cart.findIndex((c) => c.cartKey === cartKey);
-        if (idx === -1) return;
-        const nextQty = state.cart[idx].quantity + delta;
-        if (nextQty <= 0) state.cart.splice(idx, 1);
-        else state.cart[idx].quantity = Math.min(99, nextQty);
-        render();
-      }
-
       function getCartSubtotal() {
         return state.cart.reduce((sum, item) => sum + Number(item.price) * Number(item.quantity), 0);
       }
@@ -1007,6 +1034,9 @@
         }
         if (isElectronicMethod(form.paymentMethod) && (!form.proofFile || !form.paymentReference.trim())) {
           state.checkoutError = "Please upload your payment screenshot and enter the reference number."; render(); return;
+        }
+        if (form.proofFile && form.proofFile.size > MAX_PROOF_BYTES) {
+          state.checkoutError = "Receipt image must be 10 MB or smaller."; render(); return;
         }
 
         state.submittingOrder = true;
@@ -1165,30 +1195,12 @@
 
       async function staffMarkPaid(order) {
         try {
-          const { error: rpcErr } = await supabaseClient.rpc("staff_mark_order_paid", { p_order_number: String(order.order_number) });
-          if (rpcErr) {
-            const { error: verifyErr } = await supabaseClient.rpc("staff_verify_payment", { p_order_number: String(order.order_number), p_verified: true, p_note: null });
-            if (verifyErr) throw verifyErr;
-          }
+          const { error } = await supabaseClient.rpc("staff_mark_order_paid", { p_order_number: String(order.order_number) });
+          if (error) throw error;
           await loadStaffOrders();
           setToast(`Order #${order.order_number} marked PAID.`);
         } catch (err) {
           setToast("Could not mark paid: " + err.message);
-        }
-      }
-
-      async function staffVerifyPayment(order, approved) {
-        if (approved) return staffMarkPaid(order);
-        const note = (state.rejectNoteDrafts[order.order_number] || "").trim();
-        try {
-          const { error } = await supabaseClient.rpc("staff_verify_payment", {
-            p_order_number: String(order.order_number), p_verified: false, p_note: note || null
-          });
-          if (error) throw error;
-          await loadStaffOrders();
-          setToast("Payment rejected.");
-        } catch (err) {
-          setToast("Failed: " + err.message);
         }
       }
 
@@ -1819,6 +1831,92 @@
 
       render();
       initSupabase(true);
+    })();
+  </script>
+
+  <script>
+    (function () {
+      if (!("serviceWorker" in navigator)) return;
+
+      const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+      const banner = document.getElementById("thc-install-banner");
+      const btn = document.getElementById("thc-install-btn");
+      const iosModal = document.getElementById("thc-ios-modal");
+      const iosClose = document.getElementById("thc-ios-close");
+      const updateBanner = document.getElementById("thc-update-banner");
+      const updateNowBtn = document.getElementById("thc-update-now-btn");
+
+      let deferredPrompt = null;
+      let waitingWorker = null;
+      let refreshing = false;
+      const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+
+      if (!isStandalone) {
+        window.addEventListener("beforeinstallprompt", (e) => {
+          e.preventDefault();
+          deferredPrompt = e;
+          if (banner) banner.style.display = "block";
+        });
+
+        window.addEventListener("appinstalled", () => {
+          deferredPrompt = null;
+          if (banner) banner.style.display = "none";
+        });
+
+        if (isIos && banner) banner.style.display = "block";
+
+        if (btn) {
+          btn.addEventListener("click", async () => {
+            if (deferredPrompt) {
+              deferredPrompt.prompt();
+              await deferredPrompt.userChoice.catch(() => {});
+              deferredPrompt = null;
+              if (banner) banner.style.display = "none";
+            } else if (isIos && iosModal) {
+              iosModal.style.display = "flex";
+            }
+          });
+        }
+
+        if (iosClose && iosModal) {
+          iosClose.addEventListener("click", () => { iosModal.style.display = "none"; });
+        }
+      }
+
+      function showUpdatePrompt(worker) {
+        waitingWorker = worker;
+        if (updateBanner) updateBanner.style.display = "flex";
+      }
+
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (refreshing) return;
+        refreshing = true;
+        window.location.reload();
+      });
+
+      if (updateNowBtn) {
+        updateNowBtn.addEventListener("click", () => {
+          if (waitingWorker) waitingWorker.postMessage({ type: "SKIP_WAITING" });
+          else window.location.reload();
+        });
+      }
+
+      window.addEventListener("load", async () => {
+        try {
+          const reg = await navigator.serviceWorker.register("/thc-menu/sw.js", { scope: "/thc-menu/" });
+          if (reg.waiting && navigator.serviceWorker.controller) showUpdatePrompt(reg.waiting);
+          reg.addEventListener("updatefound", () => {
+            const installing = reg.installing;
+            if (!installing) return;
+            installing.addEventListener("statechange", () => {
+              if (installing.state === "installed" && navigator.serviceWorker.controller) showUpdatePrompt(installing);
+            });
+          });
+          document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "visible") reg.update().catch(() => {});
+          });
+        } catch (_e) {}
+      });
     })();
   </script>
 </body>
