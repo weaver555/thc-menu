@@ -439,6 +439,7 @@
       let staffRealtimeChannel = null;
       let customerMapInstance = null;
       let customerRiderMarker = null;
+      let lastMountedMapEl = null;
       let inspectorMapInstance = null;
       let inspectorMarkers = [];
       let riderWatchId = null;
@@ -478,6 +479,7 @@
           try { customerMapInstance.remove(); } catch (_e) {}
           customerMapInstance = null;
           customerRiderMarker = null;
+          lastMountedMapEl = null;
         }
       }
 
@@ -998,9 +1000,41 @@
         }
       }
 
+      async function pollTrackedOrderNow(tokenOrNumber) {
+        const query = String(tokenOrNumber || state.lookupTokenInput || state.trackedOrderDetail?.order_number || "").trim();
+        if (!query || !supabaseClient || !state.liveMode) return;
+        if (state.entryPortal !== "customer" || state.customerTab !== "orders") return;
+        try {
+          const { data, error } = await supabaseClient.rpc("customer_order_tracking", {
+            p_tracking_token: query
+          });
+          if (!error && data) {
+            const row = Array.isArray(data) ? data[0] : data;
+            if (row && typeof row === "object") {
+              const prev = state.trackedOrderDetail || {};
+              const changed =
+                String(prev.status || "") !== String(row.status || "") ||
+                String(prev.rider_status || "") !== String(row.rider_status || "") ||
+                Number(prev.rider_lat) !== Number(row.rider_lat) ||
+                Number(prev.rider_lng) !== Number(row.rider_lng) ||
+                String(prev.rider_updated_at || "") !== String(row.rider_updated_at || "");
+
+              applyTrackedOrderUpdate(row);
+              if (changed) {
+                render();
+              } else {
+                mountOrUpdateCustomerMap();
+              }
+            }
+          }
+        } catch (_e) {}
+      }
+
       function subscribeCustomerOrderRealtime(orderNumber, tokenOrNumber) {
-        if (!supabaseClient || !state.liveMode || !orderNumber) return;
-        if (trackingChannel) {
+        const lookupKey = String(tokenOrNumber || orderNumber || "").trim();
+        if (!lookupKey) return;
+
+        if (trackingChannel && supabaseClient) {
           try { supabaseClient.removeChannel(trackingChannel); } catch (_e) {}
           trackingChannel = null;
         }
@@ -1008,38 +1042,30 @@
           clearInterval(trackingPollTimer);
           trackingPollTimer = null;
         }
-        trackingChannel = supabaseClient
-          .channel("order-track-" + orderNumber)
-          .on(
-            "postgres_changes",
-            {
-              event: "UPDATE",
-              schema: "public",
-              table: "orders",
-              filter: "order_number=eq." + orderNumber
-            },
-            (payload) => {
-              applyTrackedOrderUpdate(payload.new || {});
-              render();
-            }
-          )
-          .subscribe();
 
-        trackingPollTimer = setInterval(async () => {
-          if (state.entryPortal !== "customer" || state.customerTab !== "orders" || !state.trackedOrderDetail) return;
+        if (supabaseClient && state.liveMode && orderNumber) {
           try {
-            const { data, error } = await supabaseClient.rpc("customer_order_tracking", {
-              p_tracking_token: tokenOrNumber || String(orderNumber)
-            });
-            if (!error && data) {
-              const row = Array.isArray(data) ? data[0] : data;
-              if (row) {
-                applyTrackedOrderUpdate(row);
-                render();
-              }
-            }
+            trackingChannel = supabaseClient
+              .channel("order-track-" + orderNumber + "-" + Date.now())
+              .on(
+                "postgres_changes",
+                {
+                  event: "UPDATE",
+                  schema: "public",
+                  table: "orders",
+                  filter: "order_number=eq." + orderNumber
+                },
+                () => {
+                  pollTrackedOrderNow(lookupKey);
+                }
+              )
+              .subscribe();
           } catch (_e) {}
-        }, 7000);
+        }
+
+        trackingPollTimer = setInterval(() => {
+          pollTrackedOrderNow(lookupKey);
+        }, 4000);
       }
 
       function mountOrUpdateCustomerMap() {
@@ -1061,7 +1087,7 @@
           iconAnchor: [32, 36]
         });
 
-        if (!customerMapInstance || !mapEl._leaflet_id) {
+        if (!customerMapInstance || lastMountedMapEl !== mapEl || !mapEl._leaflet_id) {
           destroyCustomerMap();
           customerMapInstance = L.map(mapEl).setView(coords, 16);
           L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -1070,9 +1096,15 @@
           }).addTo(customerMapInstance);
 
           customerRiderMarker = L.marker(coords, { icon: riderIcon }).addTo(customerMapInstance);
+          lastMountedMapEl = mapEl;
         } else {
-          if (customerRiderMarker) customerRiderMarker.setLatLng(coords);
+          if (customerRiderMarker) {
+            customerRiderMarker.setLatLng(coords);
+          } else {
+            customerRiderMarker = L.marker(coords, { icon: riderIcon }).addTo(customerMapInstance);
+          }
           customerMapInstance.panTo(coords, { animate: true });
+          customerMapInstance.invalidateSize();
         }
       }
 
@@ -1392,6 +1424,14 @@
         stopRiderGpsTracking();
         destroyInspectorMap();
         destroyCustomerMap();
+        if (trackingChannel && supabaseClient) {
+          try { supabaseClient.removeChannel(trackingChannel); } catch (_e) {}
+          trackingChannel = null;
+        }
+        if (trackingPollTimer) {
+          clearInterval(trackingPollTimer);
+          trackingPollTimer = null;
+        }
         if (supabaseClient && state.entryPortal === "cashier") {
           try { await supabaseClient.rpc("claim_cashier_slot", { p_release: true }); } catch (_e) {}
         }
@@ -1535,7 +1575,6 @@
         const root = document.getElementById("app");
         if (!root) return;
 
-        destroyCustomerMap();
         destroyInspectorMap();
 
         const filteredMenu = state.menu.filter((item) => {
@@ -1652,6 +1691,8 @@
         bindEvents();
         if (isCustomerPortal && state.customerTab === "orders") {
           mountOrUpdateCustomerMap();
+        } else {
+          destroyCustomerMap();
         }
         if (state.entryPortal === "manager" && state.staffRole === "manager") {
           mountOrUpdateInspectorMap(riderActiveDeliveries);
@@ -2758,7 +2799,15 @@
         if (tabMenu) tabMenu.onclick = () => { state.customerTab = "menu"; render(); };
 
         const tabOrders = document.getElementById("tab-cust-orders");
-        if (tabOrders) tabOrders.onclick = () => { state.customerTab = "orders"; render(); };
+        if (tabOrders) {
+          tabOrders.onclick = () => {
+            state.customerTab = "orders";
+            render();
+            if (state.trackedOrderDetail) {
+              pollTrackedOrderNow(state.lookupTokenInput || state.trackedOrderDetail.order_number);
+            }
+          };
+        }
 
         const searchInput = document.getElementById("input-menu-search");
         if (searchInput) {
@@ -3041,6 +3090,18 @@
           };
         });
       }
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && state.trackedOrderDetail) {
+          pollTrackedOrderNow(state.lookupTokenInput || state.trackedOrderDetail.order_number);
+        }
+      });
+
+      window.addEventListener("focus", () => {
+        if (state.trackedOrderDetail) {
+          pollTrackedOrderNow(state.lookupTokenInput || state.trackedOrderDetail.order_number);
+        }
+      });
 
       window.addEventListener("pagehide", () => {
         stopRiderGpsTracking();
