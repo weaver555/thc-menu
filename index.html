@@ -54,6 +54,7 @@
       const DEFAULT_SB_KEY = "sb_publishable_Z1SYBoavkxWZuq01LM-8eA_2-v-Wuwp";
       const DEFAULT_MESSENGER_URL = "https://www.facebook.com/share/1A1z3P7pya/";
       const DEFAULT_MAP_CENTER = [10.1325, 124.8448];
+      const MAX_PROOF_BYTES = 10 * 1024 * 1024;
 
       const WING_FLAVORS = [
         "Original", "Buffalo", "Cheesy", "Volcano", "Creamy",
@@ -203,12 +204,24 @@
         if (!order) return "";
         if (order.payment_proof_url) return order.payment_proof_url;
         const path = order.payment_proof_path || "";
-        if (!path) return "";
-        if (/^https?:\/\//i.test(path)) return path;
-        if (supabaseClient) {
-          const normalized = path.replace(/^payment-proofs\//i, "");
-          const { data } = supabaseClient.storage.from("payment-proofs").getPublicUrl(normalized);
-          if (data && data.publicUrl) return data.publicUrl;
+        if (path) {
+          if (/^https?:\/\//i.test(path)) return path;
+          if (supabaseClient) {
+            const normalized = path.replace(/^payment-proofs\//i, "");
+            const { data } = supabaseClient.storage.from("payment-proofs").getPublicUrl(normalized);
+            if (data && data.publicUrl) return data.publicUrl;
+          }
+        }
+        const localMatch = (state.customerOrders || []).find(
+          (o) => String(o.order_number) === String(order.order_number) && (o.payment_proof_url || o.payment_proof_path)
+        );
+        if (localMatch) {
+          if (localMatch.payment_proof_url) return localMatch.payment_proof_url;
+          if (localMatch.payment_proof_path && supabaseClient) {
+            const normalized = String(localMatch.payment_proof_path).replace(/^payment-proofs\//i, "");
+            const { data } = supabaseClient.storage.from("payment-proofs").getPublicUrl(normalized);
+            if (data && data.publicUrl) return data.publicUrl;
+          }
         }
         return "";
       }
@@ -415,6 +428,22 @@
         }
         state.checkoutForm.proofFile = null;
         state.checkoutForm.proofPreviewUrl = "";
+      }
+
+      function destroyInspectorMap() {
+        if (inspectorMapInstance) {
+          try { inspectorMapInstance.remove(); } catch (_e) {}
+          inspectorMapInstance = null;
+          inspectorMarkers = [];
+        }
+      }
+
+      function destroyCustomerMap() {
+        if (customerMapInstance) {
+          try { customerMapInstance.remove(); } catch (_e) {}
+          customerMapInstance = null;
+          customerRiderMarker = null;
+        }
       }
 
       async function initSupabase(silent) {
@@ -850,11 +879,7 @@
         const mapEl = document.getElementById("customer-rider-map");
         const ord = state.trackedOrderDetail;
         if (!mapEl || !ord || ord.order_type !== "delivery" || typeof L === "undefined") {
-          if (customerMapInstance) {
-            try { customerMapInstance.remove(); } catch (_e) {}
-            customerMapInstance = null;
-            customerRiderMarker = null;
-          }
+          destroyCustomerMap();
           return;
         }
 
@@ -870,6 +895,7 @@
         });
 
         if (!customerMapInstance || !mapEl._leaflet_id) {
+          destroyCustomerMap();
           customerMapInstance = L.map(mapEl).setView(coords, 16);
           L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
             maxZoom: 19,
@@ -886,11 +912,7 @@
       function mountOrUpdateInspectorMap(activeDeliveries) {
         const mapEl = document.getElementById("manager-inspector-map");
         if (!mapEl || typeof L === "undefined") {
-          if (inspectorMapInstance) {
-            try { inspectorMapInstance.remove(); } catch (_e) {}
-            inspectorMapInstance = null;
-            inspectorMarkers = [];
-          }
+          destroyInspectorMap();
           return;
         }
 
@@ -899,6 +921,7 @@
           : DEFAULT_MAP_CENTER;
 
         if (!inspectorMapInstance || !mapEl._leaflet_id) {
+          destroyInspectorMap();
           inspectorMapInstance = L.map(mapEl).setView(focusCoords, 15);
           L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
             maxZoom: 19,
@@ -920,7 +943,7 @@
           const label = `#${ord.order_number} • ${riderName}`;
           const rIcon = L.divIcon({
             className: "cartoon-rider-pin",
-            html: `<div style="font-size:32px;line-height:1;">🛵</div><div class="cartoon-rider-badge">${label}</div>`,
+            html: `<div style="font-size:32px;line-height:1;">🛵</div><div class="cartoon-rider-badge">${escapeHtml(label)}</div>`,
             iconSize: [110, 48],
             iconAnchor: [55, 36]
           });
@@ -1016,6 +1039,11 @@
           render();
           return;
         }
+        if (isElectronicMethod(form.paymentMethod) && form.proofFile && form.proofFile.size > MAX_PROOF_BYTES) {
+          state.checkoutError = "Receipt image must be 10 MB or smaller.";
+          render();
+          return;
+        }
         if (isElectronicMethod(form.paymentMethod) && !form.paymentReference.trim()) {
           state.checkoutError = "Please enter your " + paymentLabel(form.paymentMethod) + " reference number.";
           render();
@@ -1048,8 +1076,9 @@
 
             const { data: trackedRes, error: trackedErr } = await supabaseClient.rpc("submit_customer_order_with_tracking", rpcParams);
             if (!trackedErr && trackedRes) {
-              orderNumber = String(trackedRes.order_number || "");
-              trackingToken = String(trackedRes.tracking_token || "");
+              const row = Array.isArray(trackedRes) ? trackedRes[0] : trackedRes;
+              orderNumber = String(row?.order_number || "");
+              trackingToken = String(row?.tracking_token || "");
             } else {
               const { data: legacyRes, error: legacyErr } = await supabaseClient.rpc("submit_customer_order", {
                 p_customer_name: rpcParams.p_customer_name,
@@ -1064,7 +1093,7 @@
               if (legacyErr) throw legacyErr;
               const row = Array.isArray(legacyRes) ? legacyRes[0] : legacyRes;
               orderNumber = row && row.order_number ? String(row.order_number) : "ORDER-" + Date.now();
-              trackingToken = "";
+              trackingToken = row && row.tracking_token ? String(row.tracking_token) : "";
             }
 
             let uploadedProofPath = "";
@@ -1083,9 +1112,9 @@
               const { data: pubData } = supabaseClient.storage.from("payment-proofs").getPublicUrl(objectPath);
               uploadedProofUrl = pubData?.publicUrl || "";
 
-              if (trackingToken) {
+              if (trackingToken || orderNumber) {
                 await supabaseClient.rpc("customer_attach_payment_proof", {
-                  p_tracking_token: trackingToken,
+                  p_tracking_token: trackingToken || orderNumber,
                   p_object_path: objectPath
                 });
               }
@@ -1143,9 +1172,10 @@
           if (supabaseClient && state.liveMode) {
             const { data, error } = await supabaseClient.rpc("customer_order_tracking", { p_tracking_token: query });
             if (error) throw error;
-            if (data) {
-              state.trackedOrderDetail = data;
-              if (data.order_number) subscribeCustomerOrderRealtime(data.order_number, query);
+            const row = Array.isArray(data) ? data[0] : data;
+            if (row) {
+              state.trackedOrderDetail = row;
+              if (row.order_number) subscribeCustomerOrderRealtime(row.order_number, query);
             } else {
               state.trackingMessage = "No order matched that tracking token or order number.";
             }
@@ -1187,6 +1217,8 @@
 
       async function staffLogout() {
         stopRiderGpsTracking();
+        destroyInspectorMap();
+        destroyCustomerMap();
         if (supabaseClient && state.entryPortal === "cashier") {
           try { await supabaseClient.rpc("claim_cashier_slot", { p_release: true }); } catch (_e) {}
         }
@@ -1268,10 +1300,6 @@
       }
 
       async function staffAdvanceStatus(order, nextStatus) {
-        if (order.order_type === "delivery" && !order.delivery_fee_confirmed && nextStatus !== "cancelled") {
-          setToast("Confirm the delivery fee first before advancing delivery status.");
-          return;
-        }
         if (nextStatus !== "cancelled" && isElectronicMethod(order.payment_method) && !isOrderPaid(order)) {
           setToast("Verify the customer's payment screenshot and tap 'Mark Paid' before advancing a GCash/MariBank order.");
           return;
@@ -1333,6 +1361,9 @@
       function render() {
         const root = document.getElementById("app");
         if (!root) return;
+
+        destroyCustomerMap();
+        destroyInspectorMap();
 
         const filteredMenu = state.menu.filter((item) => {
           const matchesCat = state.selectedCategory === "All" || item.category === state.selectedCategory;
@@ -1446,7 +1477,9 @@
         `;
 
         bindEvents();
-        mountOrUpdateCustomerMap();
+        if (isCustomerPortal && state.customerTab === "orders") {
+          mountOrUpdateCustomerMap();
+        }
         if (state.entryPortal === "manager" && state.staffRole === "manager") {
           mountOrUpdateInspectorMap(riderActiveDeliveries);
         }
@@ -2613,15 +2646,28 @@
             syncCheckoutFields();
             if (e.target && e.target.id === "input-pay-proof") {
               const file = e.target.files && e.target.files[0] ? e.target.files[0] : null;
-              if (state.checkoutForm.proofPreviewUrl) {
-                try { URL.revokeObjectURL(state.checkoutForm.proofPreviewUrl); } catch (_err) {}
+              if (file && file.type && !file.type.startsWith("image/")) {
+                state.checkoutError = "Please select a valid image file for your receipt.";
+                e.target.value = "";
+                clearProofPreview();
+                render();
+                return;
               }
+              if (file && file.size > MAX_PROOF_BYTES) {
+                state.checkoutError = "Receipt image must be 10 MB or smaller.";
+                e.target.value = "";
+                clearProofPreview();
+                render();
+                return;
+              }
+              state.checkoutError = "";
+              clearProofPreview();
               state.checkoutForm.proofFile = file;
               state.checkoutForm.proofPreviewUrl = file ? URL.createObjectURL(file) : "";
               render();
               return;
             }
-            if (document.activeElement && document.activeElement.id === "select-delivery-loc") render();
+            if (e.target && e.target.id === "select-delivery-loc") render();
           };
           checkoutFormEl.onsubmit = (e) => { syncCheckoutFields(); handleCustomerCheckoutSubmit(e); };
         }
@@ -2772,6 +2818,8 @@
 
       window.addEventListener("pagehide", () => {
         stopRiderGpsTracking();
+        destroyCustomerMap();
+        destroyInspectorMap();
         if (trackingPollTimer) {
           clearInterval(trackingPollTimer);
           trackingPollTimer = null;
