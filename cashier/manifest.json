@@ -1,0 +1,26 @@
+{
+  "id": "/thc-menu/cashier/",
+  "name": "THC Cashier Portal",
+  "short_name": "THC Cashier",
+  "description": "Cashier order confirmation, payment verification, and Loyverse portal for The Hangover Chefs.",
+  "start_url": "/thc-menu/cashier/",
+  "scope": "/thc-menu/cashier/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#12100e",
+  "theme_color": "#12100e",
+  "icons": [
+    {
+      "src": "../icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "../icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
