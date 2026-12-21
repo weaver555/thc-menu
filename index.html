@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#12100e" />
+  <meta name="theme-color" content="#fbf7f0" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <link id="thc-manifest-link" rel="manifest" href="manifest.json" />
   <script>
@@ -24,7 +24,7 @@
     })();
   </script>
   <link rel="apple-touch-icon" href="icon-192.png" />
-  <title>THE HANGOVER CHEFS — THC Burger Project PH</title>
+  <title>THC Delivery — THE HANGOVER CHEFS</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
@@ -32,8 +32,8 @@
   <style>
     * { -webkit-tap-highlight-color: transparent; }
     html, body {
-      background-color: #12100e;
-      color: #f8f5ef;
+      background-color: #fbf7f0;
+      color: #1f1914;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       overscroll-behavior-y: contain;
     }
@@ -56,39 +56,39 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      filter: drop-shadow(0 4px 6px rgba(0,0,0,0.65));
+      filter: drop-shadow(0 4px 6px rgba(31,25,20,0.28));
       transition: transform 0.3s ease;
     }
     .cartoon-rider-badge {
       background: #f59e0b;
-      color: #12100e;
+      color: #1f1914;
       font-weight: 900;
       font-size: 10px;
       padding: 1px 6px;
       border-radius: 999px;
-      border: 2px solid #fff;
+      border: 2px solid #ffffff;
       white-space: nowrap;
       margin-top: -4px;
     }
   </style>
 </head>
-<body class="bg-[#12100e] text-[#f8f5ef]">
+<body class="bg-[#fbf7f0] text-[#1f1914]">
   <div id="app"></div>
 
   <div id="thc-install-banner" style="display:none;" class="fixed top-2 right-2 z-50">
     <button id="thc-install-btn" type="button"
-      class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-xs shadow-lg border border-amber-300">
+      class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1f1914] font-extrabold text-xs shadow-md border border-amber-600/30">
       Install App
     </button>
   </div>
 
-  <div id="thc-ios-modal" style="display:none;" class="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-4">
-    <div class="w-full max-w-sm rounded-2xl bg-stone-900 border border-amber-500/40 p-5 space-y-3 text-sm text-stone-200">
+  <div id="thc-ios-modal" style="display:none;" class="fixed inset-0 z-50 bg-stone-950/60 flex items-end sm:items-center justify-center p-4">
+    <div class="w-full max-w-sm rounded-2xl bg-white border border-amber-500/40 p-5 space-y-3 text-sm text-stone-700 shadow-xl">
       <div class="flex items-center justify-between">
-        <h3 class="font-extrabold text-white text-base">Install THC Menu on iPhone</h3>
-        <button id="thc-ios-close" type="button" class="px-2.5 py-1 rounded-lg bg-stone-800 text-xs font-bold text-stone-300">Close</button>
+        <h3 class="font-extrabold text-stone-900 text-base">Install THC Delivery on iPhone</h3>
+        <button id="thc-ios-close" type="button" class="px-2.5 py-1 rounded-lg bg-[#f6efe2] text-xs font-bold text-stone-700">Close</button>
       </div>
-      <ol class="list-decimal list-inside space-y-1.5 text-xs text-stone-300">
+      <ol class="list-decimal list-inside space-y-1.5 text-xs text-stone-600">
         <li>Open this page in <strong>Safari</strong> (not Messenger).</li>
         <li>Tap the <strong>Share</strong> button at the bottom of Safari.</li>
         <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
@@ -98,13 +98,13 @@
   </div>
 
   <div id="thc-update-banner" style="display:none;" class="fixed bottom-20 inset-x-3 z-50 flex justify-center">
-    <div class="w-full max-w-md rounded-2xl bg-amber-500 text-stone-950 p-3.5 shadow-xl border border-amber-300 flex items-center justify-between gap-3">
+    <div class="w-full max-w-md rounded-2xl bg-amber-500 text-[#1f1914] p-3.5 shadow-xl border border-amber-600/30 flex items-center justify-between gap-3">
       <div class="text-xs font-bold leading-tight">
         <div class="font-extrabold uppercase">Update Available</div>
-        <div>A newer version of THC Menu is ready.</div>
+        <div>A newer version of THC Delivery is ready.</div>
       </div>
       <button id="thc-update-now-btn" type="button"
-        class="px-3.5 py-2 rounded-xl bg-stone-950 text-amber-400 font-extrabold text-xs shrink-0">
+        class="px-3.5 py-2 rounded-xl bg-[#1f1914] text-amber-300 font-extrabold text-xs shrink-0">
         Update Now
       </button>
     </div>
@@ -346,14 +346,24 @@
           ? `${paymentLabel(order.payment_method).toUpperCase()} (${order.payment_status || "unpaid"})`
           : "CASH";
 
-        return [
+        const notes = String(
+          order.notes ?? order.customer_notes ?? order.instructions ?? order.other_instructions ?? ""
+        ).trim();
+
+        const lines = [
           "❗ PA-FILL UP IF MU-ORDER ❗", "",
           `NAME: ${name}`,
           `ADDRESS: ${address}`,
           `CELL #: ${cell}`,
           `ORDER/S: ${ordersList}`,
           `CASH AMOUNT: ${formatPeso(computedTotal)} [${payLabel}]`
-        ].join("\n");
+        ];
+
+        if (notes) {
+          lines.push(`NOTES / INSTRUCTIONS: ${notes}`);
+        }
+
+        return lines.join("\n");
       }
 
       async function copyLoyverseOrder(btn, encodedText) {
@@ -399,13 +409,13 @@
 
       function statusBadgeClass(status) {
         const s = String(status || "").toLowerCase();
-        if (s === "completed" || s === "delivered") return "bg-emerald-950/80 text-emerald-300 border-emerald-700/60";
-        if (s === "cancelled" || s === "canceled") return "bg-rose-950/80 text-rose-300 border-rose-700/60";
+        if (s === "completed" || s === "delivered") return "bg-emerald-50 text-emerald-700 border-emerald-200";
+        if (s === "cancelled" || s === "canceled") return "bg-rose-50 text-rose-700 border-rose-200";
         if (["preparing", "ready", "out_for_delivery", "on the way", "rider assigned"].includes(s)) {
-          return "bg-sky-950/80 text-sky-300 border-sky-700/60";
+          return "bg-sky-50 text-sky-700 border-sky-200";
         }
-        if (s === "confirmed") return "bg-amber-950/80 text-amber-300 border-amber-700/60";
-        return "bg-stone-800 text-stone-200 border-stone-600";
+        if (s === "confirmed") return "bg-amber-50 text-amber-800 border-amber-200";
+        return "bg-[#f6efe2] text-stone-700 border-amber-900/15";
       }
 
       const rawPageParam = (new URLSearchParams(window.location.search).get("page") || "").toLowerCase();
@@ -1283,35 +1293,41 @@
         });
 
         const isCustomerPortal = state.entryPortal === "customer";
-        const portalBadgeLabel = state.entryPortal === "cashier"
-          ? `CASHIER ${state.cashierSlotNumber || ""}`.trim()
-          : state.entryPortal.toUpperCase();
+        const portalTitleMap = {
+          customer: "THC Delivery",
+          cashier: `THC Cashier${state.cashierSlotNumber ? ` ${state.cashierSlotNumber}` : ""}`,
+          rider: "THC Rider",
+          manager: "THC Manager"
+        };
+        const portalTitle = portalTitleMap[state.entryPortal] || "THC Delivery";
 
         root.innerHTML = `
-          <header class="sticky top-0 z-30 bg-[#12100e]/95 backdrop-blur border-b border-amber-500/20">
+          <header class="sticky top-0 z-30 bg-[#fbf7f0]/95 backdrop-blur border-b border-amber-900/15">
             <div class="max-w-3xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div class="text-[11px] uppercase tracking-wider text-amber-400 font-semibold">
-                  Maasin's OG • THC Burger Project PH • <span class="${state.storeOpen ? "text-emerald-400" : "text-rose-400"}">${state.storeOpen ? "OPEN" : "CLOSED"}</span>
+              <div class="flex items-center gap-3">
+                <img src="icon-192.png" alt="THC Logo" class="w-11 h-11 rounded-full border border-amber-900/20 object-cover shrink-0 bg-white" />
+                <div>
+                  <div class="text-[11px] uppercase tracking-wider text-amber-800 font-bold">
+                    Maasin's OG • THC Burger Project PH • <span class="${state.storeOpen ? "text-emerald-700" : "text-rose-700"}">${state.storeOpen ? "OPEN NOW" : "CLOSED"}</span>
+                  </div>
+                  <h1 class="text-lg font-extrabold tracking-tight text-[#1f1914]">
+                    ${escapeHtml(portalTitle)}
+                  </h1>
                 </div>
-                <h1 class="text-lg font-extrabold tracking-tight text-white">
-                  THE HANGOVER CHEFS
-                  ${!isCustomerPortal ? `<span class="ml-2 text-xs px-2 py-0.5 rounded bg-stone-800 text-amber-300 uppercase">${escapeHtml(portalBadgeLabel)}</span>` : ""}
-                </h1>
               </div>
               ${!isCustomerPortal && state.staffSession ? `
                 <div class="flex items-center gap-2">
-                  <button id="btn-staff-refresh" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-stone-200">Refresh</button>
-                  <button id="btn-staff-logout" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-rose-300">Sign Out</button>
+                  <button id="btn-staff-refresh" class="tap-target px-3 rounded-lg bg-white border border-amber-900/15 text-xs font-bold text-stone-700">Refresh</button>
+                  <button id="btn-staff-logout" class="tap-target px-3 rounded-lg bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700">Sign Out</button>
                 </div>
               ` : ""}
             </div>
             ${isCustomerPortal ? `
-              <div class="max-w-3xl mx-auto px-4 pb-2 flex gap-2">
-                <button id="tab-cust-menu" class="tap-target flex-1 rounded-lg text-sm font-bold ${state.customerTab === "menu" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"}">
+              <div class="max-w-3xl mx-auto px-4 pb-2.5 flex gap-2">
+                <button id="tab-cust-menu" class="tap-target flex-1 rounded-xl text-sm font-bold ${state.customerTab === "menu" ? "bg-amber-500 text-[#1f1914] shadow-sm" : "bg-white text-stone-700 border border-amber-900/15"}">
                   Menu (${state.menu.length})
                 </button>
-                <button id="tab-cust-orders" class="tap-target flex-1 rounded-lg text-sm font-bold ${state.customerTab === "orders" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"}">
+                <button id="tab-cust-orders" class="tap-target flex-1 rounded-xl text-sm font-bold ${state.customerTab === "orders" ? "bg-amber-500 text-[#1f1914] shadow-sm" : "bg-white text-stone-700 border border-amber-900/15"}">
                   Orders / Live Map (${state.customerOrders.length})
                 </button>
               </div>
@@ -1320,7 +1336,7 @@
 
           ${state.toastMessage ? `
             <div class="max-w-3xl mx-auto px-4 pt-3">
-              <div class="rounded-xl bg-amber-500 text-stone-950 font-semibold text-sm px-4 py-2.5 shadow">${escapeHtml(state.toastMessage)}</div>
+              <div class="rounded-xl bg-amber-500 text-[#1f1914] font-semibold text-sm px-4 py-2.5 shadow-sm border border-amber-600/20">${escapeHtml(state.toastMessage)}</div>
             </div>
           ` : ""}
 
@@ -1331,13 +1347,13 @@
           </main>
 
           ${isCustomerPortal && state.storeOpen && state.customerTab === "menu" && cartCount > 0 && !state.checkoutOpen ? `
-            <div class="fixed bottom-0 inset-x-0 z-30 bg-[#181512]/95 border-t border-amber-500/40 backdrop-blur safe-bottom">
+            <div class="fixed bottom-0 inset-x-0 z-30 bg-white/95 border-t border-amber-900/15 backdrop-blur safe-bottom shadow-lg">
               <div class="max-w-3xl mx-auto px-4 pt-3 flex items-center justify-between gap-3">
                 <div>
-                  <div class="text-xs text-stone-400">${cartCount} item(s) • Food Subtotal</div>
-                  <div class="text-lg font-extrabold text-amber-400">${formatPeso(subtotal)}</div>
+                  <div class="text-xs text-stone-500">${cartCount} item(s) • Food Subtotal</div>
+                  <div class="text-lg font-extrabold text-amber-700">${formatPeso(subtotal)}</div>
                 </div>
-                <button id="btn-open-checkout" class="tap-target px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-extrabold text-sm shadow">
+                <button id="btn-open-checkout" class="tap-target px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1f1914] font-extrabold text-sm shadow-sm">
                   Checkout
                 </button>
               </div>
@@ -1358,14 +1374,14 @@
         if (!state.staffSession) {
           const titles = { rider: "🛵 THC Rider Sign In", cashier: "🧾 THC Cashier Sign In", manager: "👑 THC Manager Sign In" };
           return `
-            <form id="form-staff-login" class="rounded-2xl bg-stone-900 border border-amber-500/40 p-5 space-y-4 max-w-md mx-auto">
-              <h2 class="text-lg font-extrabold text-white">${titles[state.entryPortal]}</h2>
+            <form id="form-staff-login" class="rounded-2xl bg-white border border-amber-900/15 p-5 space-y-4 max-w-md mx-auto shadow-sm">
+              <h2 class="text-lg font-extrabold text-[#1f1914]">${titles[state.entryPortal]}</h2>
               <input id="input-staff-email" type="email" required value="${escapeHtml(state.staffEmail)}" placeholder="Email"
-                class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
+                class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
               <input id="input-staff-password" type="password" required value="${escapeHtml(state.staffPassword)}" placeholder="Password"
-                class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
-              ${state.staffAuthError ? `<p class="text-xs text-rose-400 font-semibold">${escapeHtml(state.staffAuthError)}</p>` : ""}
-              <button type="submit" ${state.staffLoading ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 text-stone-950 font-extrabold text-sm">
+                class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
+              ${state.staffAuthError ? `<p class="text-xs text-rose-700 font-semibold">${escapeHtml(state.staffAuthError)}</p>` : ""}
+              <button type="submit" ${state.staffLoading ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 text-[#1f1914] font-extrabold text-sm">
                 ${state.staffLoading ? "Signing in..." : "Sign In"}
               </button>
             </form>
@@ -1380,22 +1396,22 @@
         return `
           <div class="space-y-4">
             <div class="grid grid-cols-3 gap-2 text-center">
-              <div class="rounded-2xl bg-stone-900 border border-amber-500/30 p-3">
-                <div class="text-xl font-extrabold text-amber-400">${activeOrders.length}</div>
-                <div class="text-[11px] text-stone-400 font-semibold">Active</div>
+              <div class="rounded-2xl bg-white border border-amber-900/15 p-3 shadow-sm">
+                <div class="text-xl font-extrabold text-amber-700">${activeOrders.length}</div>
+                <div class="text-[11px] text-stone-500 font-semibold">Active</div>
               </div>
-              <div class="rounded-2xl bg-stone-900 border border-sky-500/30 p-3">
-                <div class="text-xl font-extrabold text-sky-400">${riderDeliveries.length}</div>
-                <div class="text-[11px] text-stone-400 font-semibold">On Delivery</div>
+              <div class="rounded-2xl bg-white border border-amber-900/15 p-3 shadow-sm">
+                <div class="text-xl font-extrabold text-sky-700">${riderDeliveries.length}</div>
+                <div class="text-[11px] text-stone-500 font-semibold">On Delivery</div>
               </div>
-              <div class="rounded-2xl bg-stone-900 border border-emerald-500/30 p-3">
-                <div class="text-xl font-extrabold text-emerald-400">${historyOrders.length}</div>
-                <div class="text-[11px] text-stone-400 font-semibold">History</div>
+              <div class="rounded-2xl bg-white border border-amber-900/15 p-3 shadow-sm">
+                <div class="text-xl font-extrabold text-emerald-700">${historyOrders.length}</div>
+                <div class="text-[11px] text-stone-500 font-semibold">History</div>
               </div>
             </div>
-            <section class="rounded-2xl bg-stone-900 border border-purple-500/40 p-4 space-y-2.5">
-              <h2 class="text-sm font-extrabold text-purple-300 uppercase">🛵 Live Rider Map</h2>
-              <div id="manager-inspector-map" class="w-full h-64 rounded-xl overflow-hidden border border-stone-800 z-10"></div>
+            <section class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-2.5 shadow-sm">
+              <h2 class="text-sm font-extrabold text-amber-900 uppercase">🛵 Live Rider Map</h2>
+              <div id="manager-inspector-map" class="w-full h-64 rounded-xl overflow-hidden border border-amber-900/15 z-10"></div>
             </section>
           </div>
         `;
@@ -1407,40 +1423,40 @@
           const isDeliv = ord && String(ord.order_type || "").toLowerCase() === "delivery";
           return `
             <div class="space-y-4">
-              <section class="rounded-2xl bg-stone-900/90 border border-stone-800 p-4 space-y-3">
-                <h2 class="text-base font-extrabold text-white">Track Order & Live Rider</h2>
+              <section class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-3 shadow-sm">
+                <h2 class="text-base font-extrabold text-[#1f1914]">Track Order & Live Rider</h2>
                 <div class="flex gap-2">
                   <input id="input-lookup-token" type="text" value="${escapeHtml(state.lookupTokenInput)}" placeholder="Tracking token or order #"
-                    class="tap-target flex-1 rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
-                  <button id="btn-lookup-order" class="tap-target px-4 rounded-xl bg-amber-500 text-stone-950 font-bold text-sm">Track</button>
+                    class="tap-target flex-1 rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
+                  <button id="btn-lookup-order" class="tap-target px-4 rounded-xl bg-amber-500 text-[#1f1914] font-bold text-sm">Track</button>
                 </div>
-                ${state.trackingMessage ? `<p class="text-xs text-rose-300">${escapeHtml(state.trackingMessage)}</p>` : ""}
+                ${state.trackingMessage ? `<p class="text-xs text-rose-700">${escapeHtml(state.trackingMessage)}</p>` : ""}
               </section>
               ${ord ? `
-                <section class="rounded-2xl bg-stone-900/90 border border-amber-500/30 p-4 space-y-3">
+                <section class="rounded-2xl bg-white border border-amber-500/40 p-4 space-y-3 shadow-sm">
                   <div class="flex justify-between items-center">
-                    <span class="font-extrabold text-white">#${escapeHtml(ord.order_number)}</span>
+                    <span class="font-extrabold text-[#1f1914]">#${escapeHtml(ord.order_number)}</span>
                     <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(ord.status)}</span>
                   </div>
                   ${isDeliv ? `
-                    <div id="customer-rider-map" class="w-full h-64 rounded-xl overflow-hidden border border-stone-800 z-10"></div>
-                    <div class="text-[11px] text-stone-400 flex justify-between">
+                    <div id="customer-rider-map" class="w-full h-64 rounded-xl overflow-hidden border border-amber-900/15 z-10"></div>
+                    <div class="text-[11px] text-stone-500 flex justify-between">
                       <span>${hasValidCoords(ord.rider_lat, ord.rider_lng) ? `🛵 ${Number(ord.rider_lat).toFixed(5)}, ${Number(ord.rider_lng).toFixed(5)}` : "Awaiting GPS ping"}</span>
                       <span>${ord.rider_updated_at ? new Date(ord.rider_updated_at).toLocaleTimeString() : ""}</span>
                     </div>
                   ` : ""}
                 </section>
               ` : ""}
-              <section class="rounded-2xl bg-stone-900/90 border border-stone-800 p-4 space-y-2.5">
-                <h3 class="text-base font-extrabold text-white">Your Orders</h3>
-                ${state.customerOrders.length === 0 ? `<p class="text-sm text-stone-400">No orders on this device yet.</p>` :
+              <section class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-2.5 shadow-sm">
+                <h3 class="text-base font-extrabold text-[#1f1914]">Your Orders</h3>
+                ${state.customerOrders.length === 0 ? `<p class="text-sm text-stone-500">No orders on this device yet.</p>` :
                   state.customerOrders.map((o) => `
-                    <div class="rounded-xl bg-stone-950 border border-stone-800 p-3 flex items-center justify-between gap-2">
+                    <div class="rounded-xl bg-[#fbf7f0] border border-amber-900/15 p-3 flex items-center justify-between gap-2">
                       <div class="min-w-0">
-                        <div class="font-bold text-sm text-white">#${escapeHtml(o.order_number)}</div>
-                        <div class="text-xs text-stone-400 truncate">${escapeHtml(o.summary || "")}</div>
+                        <div class="font-bold text-sm text-[#1f1914]">#${escapeHtml(o.order_number)}</div>
+                        <div class="text-xs text-stone-500 truncate">${escapeHtml(o.summary || "")}</div>
                       </div>
-                      <button data-select-token="${escapeHtml(o.tracking_token || o.order_number)}" class="btn-select-history tap-target px-3 rounded-lg bg-stone-800 text-amber-300 text-xs font-bold">Track</button>
+                      <button data-select-token="${escapeHtml(o.tracking_token || o.order_number)}" class="btn-select-history tap-target px-3 rounded-lg bg-white border border-amber-900/15 text-amber-800 text-xs font-bold">Track</button>
                     </div>
                   `).join("")}
               </section>
@@ -1450,9 +1466,9 @@
 
         if (!state.storeOpen) {
           return `
-            <div class="rounded-2xl bg-stone-900 border border-rose-500/40 p-7 text-center space-y-3">
-              <h2 class="text-2xl font-extrabold text-white">${escapeHtml(state.closedMessage)}</h2>
-              <p class="text-sm text-amber-300">${escapeHtml(state.scheduleNote)}</p>
+            <div class="rounded-2xl bg-white border border-rose-200 p-7 text-center space-y-3 shadow-sm">
+              <h2 class="text-2xl font-extrabold text-[#1f1914]">${escapeHtml(state.closedMessage)}</h2>
+              <p class="text-sm text-amber-800">${escapeHtml(state.scheduleNote)}</p>
             </div>
           `;
         }
@@ -1460,11 +1476,11 @@
         return `
           <div class="space-y-4">
             <input id="input-menu-search" type="search" value="${escapeHtml(state.searchQuery)}" placeholder="Search burgers, wings, silog, wombo..."
-              class="tap-target w-full rounded-xl bg-stone-900 border border-stone-700 px-3.5 text-sm text-white" />
+              class="tap-target w-full rounded-xl bg-white border border-amber-900/20 px-3.5 text-sm text-[#1f1914] shadow-sm" />
             <div class="flex gap-2 overflow-x-auto pb-1 scroll-smooth-ios">
               ${CATEGORIES.map((cat) => `
                 <button data-cat="${escapeHtml(cat)}" class="btn-category tap-target px-3.5 rounded-full text-xs font-bold whitespace-nowrap border ${
-                  state.selectedCategory === cat ? "bg-amber-500 text-stone-950 border-amber-400" : "bg-stone-900 text-stone-300 border-stone-800"
+                  state.selectedCategory === cat ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-white text-stone-700 border-amber-900/15"
                 }">${escapeHtml(cat)}</button>
               `).join("")}
             </div>
@@ -1472,22 +1488,22 @@
               ${filteredMenu.map((item) => {
                 const inCartQty = state.cart.filter((c) => c.sku === item.sku).reduce((s, c) => s + c.quantity, 0);
                 return `
-                  <div class="rounded-2xl bg-stone-900 border ${item.available ? "border-stone-800" : "border-stone-800/50 opacity-60"} p-4 flex flex-col justify-between gap-3">
+                  <div class="rounded-2xl bg-white border ${item.available ? "border-amber-900/15 shadow-sm" : "border-stone-200 opacity-60"} p-4 flex flex-col justify-between gap-3">
                     <div>
                       <div class="flex justify-between">
-                        <span class="text-[11px] font-bold uppercase text-amber-400">${escapeHtml(item.category)}</span>
-                        <span class="text-[11px] font-semibold ${item.available ? "text-emerald-400" : "text-rose-400"}">${item.available ? "Available" : "Sold Out"}</span>
+                        <span class="text-[11px] font-bold uppercase text-amber-800">${escapeHtml(item.category)}</span>
+                        <span class="text-[11px] font-semibold ${item.available ? "text-emerald-700" : "text-rose-700"}">${item.available ? "Available" : "Sold Out"}</span>
                       </div>
-                      <h3 class="text-base font-extrabold text-white mt-1">${escapeHtml(item.name)}</h3>
-                      <p class="text-xs text-stone-400">${escapeHtml(item.desc || "")}</p>
+                      <h3 class="text-base font-extrabold text-[#1f1914] mt-1">${escapeHtml(item.name)}</h3>
+                      <p class="text-xs text-stone-500">${escapeHtml(item.desc || "")}</p>
                     </div>
-                    <div class="flex items-center justify-between pt-2 border-t border-stone-800">
-                      <span class="text-base font-extrabold text-amber-400">${formatPeso(item.price)}</span>
+                    <div class="flex items-center justify-between pt-2 border-t border-amber-900/10">
+                      <span class="text-base font-extrabold text-amber-800">${formatPeso(item.price)}</span>
                       ${item.available
-                        ? `<button data-sku="${escapeHtml(item.sku)}" class="${item.requires_flavor ? "btn-pick-flavor" : "btn-add-simple"} tap-target px-4 rounded-xl bg-amber-500 text-stone-950 font-extrabold text-xs">
+                        ? `<button data-sku="${escapeHtml(item.sku)}" class="${item.requires_flavor ? "btn-pick-flavor" : "btn-add-simple"} tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1f1914] font-extrabold text-xs">
                             ${item.requires_flavor ? "Choose Flavor" : "Add to Cart"}${inCartQty > 0 ? ` (${inCartQty})` : ""}
                           </button>`
-                        : `<button disabled class="tap-target px-3 rounded-xl bg-stone-800 text-stone-500 text-xs font-bold">Sold Out</button>`}
+                        : `<button disabled class="tap-target px-3 rounded-xl bg-[#f6efe2] text-stone-400 text-xs font-bold">Sold Out</button>`}
                     </div>
                   </div>
                 `;
@@ -1501,38 +1517,38 @@
         const deliveryHistory = historyOrders.filter((o) => String(o.order_type || "").toLowerCase() === "delivery");
         return `
           <div class="space-y-4">
-            <div class="rounded-2xl bg-stone-900 border border-sky-500/40 p-3.5 text-xs flex items-center justify-between gap-3">
+            <div class="rounded-2xl bg-white border border-sky-200 p-3.5 text-xs flex items-center justify-between gap-3 shadow-sm">
               <div class="min-w-0">
-                <div class="font-extrabold text-sky-300 uppercase truncate">🛵 Active Rider Mode</div>
-                <div class="text-stone-300">${escapeHtml(state.riderGpsStatus)}</div>
+                <div class="font-extrabold text-sky-800 uppercase truncate">🛵 Active Rider Mode</div>
+                <div class="text-stone-600">${escapeHtml(state.riderGpsStatus)}</div>
               </div>
-              <button type="button" id="btn-rider-refresh-gps" class="tap-target px-3.5 rounded-xl bg-sky-500 text-stone-950 font-extrabold text-xs shrink-0">Refresh GPS</button>
+              <button type="button" id="btn-rider-refresh-gps" class="tap-target px-3.5 rounded-xl bg-sky-500 text-white font-extrabold text-xs shrink-0">Refresh GPS</button>
             </div>
             <div class="grid grid-cols-2 gap-2">
-              <button id="rtab-active" class="tap-target rounded-xl text-xs font-extrabold ${state.riderTab === "active" ? "bg-sky-400 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"}">
+              <button id="rtab-active" class="tap-target rounded-xl text-xs font-extrabold ${state.riderTab === "active" ? "bg-sky-500 text-white" : "bg-white text-stone-700 border border-amber-900/15"}">
                 Ready / Active (${riderDeliveries.length})
               </button>
-              <button id="rtab-history" class="tap-target rounded-xl text-xs font-extrabold ${state.riderTab === "history" ? "bg-sky-400 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"}">
+              <button id="rtab-history" class="tap-target rounded-xl text-xs font-extrabold ${state.riderTab === "history" ? "bg-sky-500 text-white" : "bg-white text-stone-700 border border-amber-900/15"}">
                 History (${deliveryHistory.length})
               </button>
             </div>
             ${state.riderTab === "history" ? renderHistoryOrdersList(deliveryHistory) : (
               riderDeliveries.length === 0
-                ? `<div class="rounded-2xl bg-stone-900 border border-stone-800 p-8 text-center text-sm text-stone-400">No delivery orders marked <strong>Ready</strong> yet.</div>`
+                ? `<div class="rounded-2xl bg-white border border-amber-900/15 p-8 text-center text-sm text-stone-500">No delivery orders marked <strong>Ready</strong> yet.</div>`
                 : riderDeliveries.map((ord) => {
                   const rStat = String(ord.rider_status || "unassigned").toLowerCase();
                   return `
-                    <div class="rounded-2xl bg-stone-900 border border-sky-500/30 p-4 space-y-3">
+                    <div class="rounded-2xl bg-white border border-sky-200 p-4 space-y-3 shadow-sm">
                       <div class="flex justify-between gap-2">
                         <div>
-                          <div class="text-base font-extrabold text-white">#${escapeHtml(ord.order_number)} • ${escapeHtml(ord.customer_name)}</div>
-                          <div class="text-xs text-amber-300">${escapeHtml(ord.delivery_location || "")} — ${escapeHtml(ord.delivery_address || "")}</div>
+                          <div class="text-base font-extrabold text-[#1f1914]">#${escapeHtml(ord.order_number)} • ${escapeHtml(ord.customer_name)}</div>
+                          <div class="text-xs text-amber-800">${escapeHtml(ord.delivery_location || "")} — ${escapeHtml(ord.delivery_address || "")}</div>
                         </div>
                         <span class="px-2.5 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(rStat === "on_the_way" ? "ON THE WAY" : ord.status)}</span>
                       </div>
                       <div class="grid grid-cols-3 gap-2">
-                        <button type="button" data-rider-order="${escapeHtml(ord.order_number)}" data-rider-next="received" class="btn-rider-step tap-target rounded-xl bg-amber-500 text-stone-950 text-xs font-extrabold">1. Received</button>
-                        <button type="button" data-rider-order="${escapeHtml(ord.order_number)}" data-rider-next="on_the_way" class="btn-rider-step tap-target rounded-xl bg-sky-400 text-stone-950 text-xs font-extrabold">2. On the Way</button>
+                        <button type="button" data-rider-order="${escapeHtml(ord.order_number)}" data-rider-next="received" class="btn-rider-step tap-target rounded-xl bg-amber-500 text-[#1f1914] text-xs font-extrabold">1. Received</button>
+                        <button type="button" data-rider-order="${escapeHtml(ord.order_number)}" data-rider-next="on_the_way" class="btn-rider-step tap-target rounded-xl bg-sky-500 text-white text-xs font-extrabold">2. On the Way</button>
                         <button type="button" data-rider-order="${escapeHtml(ord.order_number)}" data-rider-next="done" class="btn-rider-step tap-target rounded-xl bg-emerald-600 text-white text-xs font-extrabold">3. Done</button>
                       </div>
                     </div>
@@ -1547,9 +1563,9 @@
         return `
           <div class="space-y-4">
             <div class="grid grid-cols-3 gap-2">
-              <button id="stab-active" class="tap-target rounded-xl text-xs font-extrabold ${state.staffTab === "active" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"}">Active (${activeOrders.length})</button>
-              <button id="stab-stock" class="tap-target rounded-xl text-xs font-extrabold ${state.staffTab === "stock" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"}">Menu & Pay</button>
-              <button id="stab-history" class="tap-target rounded-xl text-xs font-extrabold ${state.staffTab === "history" ? "bg-amber-500 text-stone-950" : "bg-stone-900 text-stone-300 border border-stone-800"}">History (${historyOrders.length})</button>
+              <button id="stab-active" class="tap-target rounded-xl text-xs font-extrabold ${state.staffTab === "active" ? "bg-amber-500 text-[#1f1914]" : "bg-white text-stone-700 border border-amber-900/15"}">Active (${activeOrders.length})</button>
+              <button id="stab-stock" class="tap-target rounded-xl text-xs font-extrabold ${state.staffTab === "stock" ? "bg-amber-500 text-[#1f1914]" : "bg-white text-stone-700 border border-amber-900/15"}">Menu & Pay</button>
+              <button id="stab-history" class="tap-target rounded-xl text-xs font-extrabold ${state.staffTab === "history" ? "bg-amber-500 text-[#1f1914]" : "bg-white text-stone-700 border border-amber-900/15"}">History (${historyOrders.length})</button>
             </div>
             ${state.staffTab === "active" ? renderActiveOrdersList(activeOrders) : ""}
             ${state.staffTab === "stock" ? renderMenuStockList() : ""}
@@ -1559,7 +1575,7 @@
       }
 
       function renderActiveOrdersList(orders) {
-        if (orders.length === 0) return `<div class="rounded-2xl bg-stone-900 border border-stone-800 p-8 text-center text-sm text-stone-400">No active orders.</div>`;
+        if (orders.length === 0) return `<div class="rounded-2xl bg-white border border-amber-900/15 p-8 text-center text-sm text-stone-500">No active orders.</div>`;
         return `<div class="space-y-3">${orders.map((ord) => {
           const isDelivery = String(ord.order_type || "").toLowerCase() === "delivery";
           const feeVal = state.feeDrafts[ord.order_number] !== undefined
@@ -1569,45 +1585,45 @@
           const proofUrl = resolveProofUrl(ord);
           const loyverseText = encodeURIComponent(formatLoyverseOrderText(ord, ord.items || []));
           return `
-            <div class="rounded-2xl bg-stone-900 border border-stone-800 p-4 space-y-3">
+            <div class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-3 shadow-sm">
               <div class="flex justify-between gap-2">
                 <div>
-                  <div class="text-base font-extrabold text-white">#${escapeHtml(ord.order_number)} • ${escapeHtml(ord.customer_name)}</div>
-                  <div class="text-xs text-stone-400">${escapeHtml(ord.phone)} • ${escapeHtml(String(ord.order_type || "").toUpperCase())}</div>
+                  <div class="text-base font-extrabold text-[#1f1914]">#${escapeHtml(ord.order_number)} • ${escapeHtml(ord.customer_name)}</div>
+                  <div class="text-xs text-stone-500">${escapeHtml(ord.phone)} • ${escapeHtml(String(ord.order_type || "").toUpperCase())}</div>
                 </div>
                 <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(ord.status)}</span>
               </div>
-              <div class="bg-stone-950 rounded-xl p-3 border border-stone-800 text-xs space-y-1">
+              <div class="bg-[#fbf7f0] rounded-xl p-3 border border-amber-900/10 text-xs space-y-1 text-stone-700">
                 ${(ord.items || []).map((it) => `<div class="flex justify-between"><span>${it.quantity}x ${escapeHtml(it.product_name || it.name)}${it.flavor ? ` (${escapeHtml(it.flavor)})` : ""}</span><span>${formatPeso(it.subtotal ?? (it.unit_price || 0) * (it.quantity || 1))}</span></div>`).join("")}
-                <div class="pt-1.5 border-t border-stone-800 flex justify-between font-bold"><span>Food Subtotal</span><span>${formatPeso(ord.food_subtotal ?? ord.total_amount)}</span></div>
-                <div class="flex justify-between text-amber-300 font-bold">
+                <div class="pt-1.5 border-t border-amber-900/10 flex justify-between font-bold text-[#1f1914]"><span>Food Subtotal</span><span>${formatPeso(ord.food_subtotal ?? ord.total_amount)}</span></div>
+                <div class="flex justify-between text-amber-800 font-bold">
                   <span>Final Total</span>
                   <span>${ord.delivery_fee_confirmed && ord.final_total !== null ? formatPeso(ord.final_total) : "Confirm fee below"}</span>
                 </div>
               </div>
-              <div class="rounded-xl bg-stone-950 border ${paid ? "border-emerald-500/40" : "border-amber-500/40"} p-3 text-xs space-y-2">
+              <div class="rounded-xl bg-[#fbf7f0] border ${paid ? "border-emerald-300" : "border-amber-300"} p-3 text-xs space-y-2">
                 <div class="flex justify-between items-center">
-                  <span>Method: <strong class="text-amber-300">${escapeHtml(paymentLabel(ord.payment_method))}</strong> • <strong class="${paid ? "text-emerald-400" : "text-amber-400"}">${paid ? "PAID" : "UNPAID"}</strong></span>
-                  ${!paid ? `<button type="button" data-mark-paid-order="${escapeHtml(ord.order_number)}" class="btn-mark-paid tap-target px-3 rounded-lg bg-emerald-500 text-stone-950 font-extrabold">✓ Mark Paid</button>` : `<span class="text-emerald-300 font-bold">Verified</span>`}
+                  <span>Method: <strong class="text-amber-900">${escapeHtml(paymentLabel(ord.payment_method))}</strong> • <strong class="${paid ? "text-emerald-700" : "text-amber-800"}">${paid ? "PAID" : "UNPAID"}</strong></span>
+                  ${!paid ? `<button type="button" data-mark-paid-order="${escapeHtml(ord.order_number)}" class="btn-mark-paid tap-target px-3 rounded-lg bg-emerald-600 text-white font-extrabold">✓ Mark Paid</button>` : `<span class="text-emerald-700 font-bold">Verified</span>`}
                 </div>
                 ${proofUrl ? `
                   <a href="${escapeHtml(proofUrl)}" target="_blank" rel="noopener noreferrer" class="block">
-                    <img src="${escapeHtml(proofUrl)}" loading="lazy" alt="Payment proof" class="w-full max-h-52 rounded-lg bg-black border border-stone-800 object-contain"
-                      onerror="this.parentElement.innerHTML='<span class=\\'text-rose-400\\'>Could not load image preview — tap Open Full Image</span>'" />
+                    <img src="${escapeHtml(proofUrl)}" loading="lazy" alt="Payment proof" class="w-full max-h-52 rounded-lg bg-stone-100 border border-amber-900/15 object-contain"
+                      onerror="this.parentElement.innerHTML='<span class=\\'text-rose-700\\'>Could not load image preview — tap Open Full Image</span>'" />
                   </a>
                 ` : ""}
               </div>
               ${isDelivery ? `
                 <div class="flex items-center gap-2 text-xs">
                   <input data-fee-order="${escapeHtml(ord.order_number)}" type="number" min="0" value="${escapeHtml(feeVal)}" placeholder="Fee ₱"
-                    class="input-fee-draft tap-target w-24 rounded-lg bg-stone-950 border border-stone-700 px-3 text-sm text-white" />
-                  <button type="button" data-decide-order="${escapeHtml(ord.order_number)}" data-accept="true" class="btn-decide tap-target px-3.5 rounded-lg bg-amber-500 text-stone-950 font-extrabold">Save Fee & Confirm</button>
+                    class="input-fee-draft tap-target w-24 rounded-lg bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]" />
+                  <button type="button" data-decide-order="${escapeHtml(ord.order_number)}" data-accept="true" class="btn-decide tap-target px-3.5 rounded-lg bg-amber-500 text-[#1f1914] font-extrabold">Save Fee & Confirm</button>
                 </div>
               ` : ""}
               <div class="flex flex-wrap gap-2">
-                <button type="button" data-loyverse-text="${loyverseText}" class="btn-copy-loyverse tap-target px-3.5 rounded-xl bg-amber-400 text-stone-950 font-extrabold text-xs">Copy for Loyverse</button>
-                <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="preparing" class="btn-advance tap-target px-3.5 rounded-xl bg-stone-800 text-white font-bold text-xs">Preparing</button>
-                <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="ready" class="btn-advance tap-target px-3.5 rounded-xl bg-sky-500 text-stone-950 font-extrabold text-xs">Ready → Rider</button>
+                <button type="button" data-loyverse-text="${loyverseText}" class="btn-copy-loyverse tap-target px-3.5 rounded-xl bg-amber-400 text-[#1f1914] font-extrabold text-xs">Copy for Loyverse</button>
+                <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="preparing" class="btn-advance tap-target px-3.5 rounded-xl bg-[#f6efe2] border border-amber-900/15 text-[#1f1914] font-bold text-xs">Preparing</button>
+                <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="ready" class="btn-advance tap-target px-3.5 rounded-xl bg-sky-500 text-white font-extrabold text-xs">Ready → Rider</button>
                 <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="completed" class="btn-advance tap-target px-3.5 rounded-xl bg-emerald-600 text-white font-extrabold text-xs">Complete</button>
               </div>
             </div>
@@ -1616,10 +1632,10 @@
       }
 
       function renderHistoryOrdersList(orders) {
-        return `<div class="space-y-2.5">${orders.length === 0 ? `<p class="text-center text-sm text-stone-400 p-6">No history yet.</p>` :
+        return `<div class="space-y-2.5">${orders.length === 0 ? `<p class="text-center text-sm text-stone-500 p-6">No history yet.</p>` :
           orders.map((ord) => `
-            <div class="rounded-2xl bg-stone-900 border border-stone-800 p-4 flex justify-between items-center text-xs">
-              <div><strong class="text-white">#${escapeHtml(ord.order_number)}</strong> • ${escapeHtml(ord.customer_name)}</div>
+            <div class="rounded-2xl bg-white border border-amber-900/15 p-4 flex justify-between items-center text-xs shadow-sm">
+              <div><strong class="text-[#1f1914]">#${escapeHtml(ord.order_number)}</strong> • ${escapeHtml(ord.customer_name)}</div>
               <span class="px-2.5 py-0.5 rounded-full font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(ord.status)}</span>
             </div>
           `).join("")}</div>`;
@@ -1629,30 +1645,30 @@
         const methodsList = ["cash", "gcash", "maribank"].map((k) => state.paymentMethods[k]).filter(Boolean);
         return `
           <div class="space-y-4">
-            <div class="rounded-2xl bg-stone-900 border border-amber-500/40 p-4 flex items-center justify-between gap-3">
+            <div class="rounded-2xl bg-white border border-amber-900/15 p-4 flex items-center justify-between gap-3 shadow-sm">
               <div>
-                <div class="text-xs uppercase font-extrabold text-amber-400">Store Status</div>
-                <div class="text-sm font-bold text-white">${state.storeOpen ? "OPEN" : "CLOSED"}</div>
+                <div class="text-xs uppercase font-extrabold text-amber-800">Store Status</div>
+                <div class="text-sm font-bold text-[#1f1914]">${state.storeOpen ? "OPEN" : "CLOSED"}</div>
               </div>
-              <button id="btn-toggle-store-open" data-next-open="${!state.storeOpen}" class="tap-target px-4 rounded-xl text-xs font-extrabold ${state.storeOpen ? "bg-rose-700 text-white" : "bg-emerald-600 text-white"}">
+              <button id="btn-toggle-store-open" data-next-open="${!state.storeOpen}" class="tap-target px-4 rounded-xl text-xs font-extrabold ${state.storeOpen ? "bg-rose-600 text-white" : "bg-emerald-600 text-white"}">
                 ${state.storeOpen ? "Close Store" : "Open Store"}
               </button>
             </div>
-            <div class="rounded-2xl bg-stone-900 border border-amber-500/30 p-4 space-y-2">
-              <div class="text-xs uppercase font-extrabold text-amber-400">Payment Methods</div>
+            <div class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-2 shadow-sm">
+              <div class="text-xs uppercase font-extrabold text-amber-800">Payment Methods</div>
               ${methodsList.map((pm) => `
-                <div class="flex items-center justify-between py-1.5 border-t border-stone-800 first:border-t-0">
-                  <span class="text-sm font-bold text-white">${escapeHtml(pm.label)}</span>
-                  <button data-pm-method="${escapeHtml(pm.method)}" data-next-avail="${!pm.available}" class="btn-toggle-pm tap-target px-3 rounded-xl text-xs font-extrabold ${pm.available ? "bg-emerald-700 text-white" : "bg-stone-800 text-rose-300"}">
+                <div class="flex items-center justify-between py-1.5 border-t border-amber-900/10 first:border-t-0">
+                  <span class="text-sm font-bold text-[#1f1914]">${escapeHtml(pm.label)}</span>
+                  <button data-pm-method="${escapeHtml(pm.method)}" data-next-avail="${!pm.available}" class="btn-toggle-pm tap-target px-3 rounded-xl text-xs font-extrabold ${pm.available ? "bg-emerald-600 text-white" : "bg-[#f6efe2] text-rose-700"}">
                     ${pm.available ? "Available" : "Unavailable"}
                   </button>
                 </div>
               `).join("")}
             </div>
-            <div class="rounded-2xl bg-stone-900 border border-amber-500/30 p-4 space-y-3">
+            <div class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-3 shadow-sm">
               <div class="flex items-center justify-between">
-                <div class="text-xs uppercase font-extrabold text-amber-400">Wing Flavors Availability</div>
-                <span class="text-[11px] text-stone-400">Tap to toggle</span>
+                <div class="text-xs uppercase font-extrabold text-amber-800">Wing Flavors Availability</div>
+                <span class="text-[11px] text-stone-500">Tap to toggle</span>
               </div>
               <div class="grid grid-cols-2 gap-2">
                 ${WING_FLAVORS.map((fl) => {
@@ -1660,23 +1676,23 @@
                   return `
                     <button type="button" data-flavor-name="${escapeHtml(fl)}" data-next-avail="${!avail}"
                       class="btn-toggle-flavor tap-target px-3 py-2.5 rounded-xl text-xs font-bold border flex flex-col items-center justify-center ${
-                        avail ? "bg-stone-950 text-white border-emerald-600/60" : "bg-stone-950/60 text-stone-500 border-rose-800/60"
+                        avail ? "bg-[#fbf7f0] text-[#1f1914] border-emerald-300" : "bg-stone-100 text-stone-400 border-rose-200"
                       }">
                       <span>${escapeHtml(fl)}</span>
-                      <span class="text-[10px] font-extrabold ${avail ? "text-emerald-400" : "text-rose-400"}">${avail ? "Available" : "Sold Out"}</span>
+                      <span class="text-[10px] font-extrabold ${avail ? "text-emerald-700" : "text-rose-700"}">${avail ? "Available" : "Sold Out"}</span>
                     </button>
                   `;
                 }).join("")}
               </div>
             </div>
-            <div class="rounded-2xl bg-stone-900 border border-stone-800 divide-y divide-stone-800">
+            <div class="rounded-2xl bg-white border border-amber-900/15 divide-y divide-amber-900/10 shadow-sm">
               ${state.menu.map((item) => `
                 <div class="p-3.5 flex items-center justify-between gap-2">
                   <div>
-                    <div class="text-sm font-bold text-white">${escapeHtml(item.name)}</div>
-                    <div class="text-xs text-stone-400">${escapeHtml(item.category)} • ${formatPeso(item.price)}</div>
+                    <div class="text-sm font-bold text-[#1f1914]">${escapeHtml(item.name)}</div>
+                    <div class="text-xs text-stone-500">${escapeHtml(item.category)} • ${formatPeso(item.price)}</div>
                   </div>
-                  <button data-stock-sku="${escapeHtml(item.sku)}" data-next-avail="${!item.available}" class="btn-toggle-stock tap-target px-3.5 rounded-xl text-xs font-extrabold ${item.available ? "bg-emerald-700 text-white" : "bg-stone-800 text-rose-300"}">
+                  <button data-stock-sku="${escapeHtml(item.sku)}" data-next-avail="${!item.available}" class="btn-toggle-stock tap-target px-3.5 rounded-xl text-xs font-extrabold ${item.available ? "bg-emerald-600 text-white" : "bg-[#f6efe2] text-rose-700"}">
                     ${item.available ? "Available" : "Sold Out"}
                   </button>
                 </div>
@@ -1691,12 +1707,12 @@
         if (!item) return "";
         const maxCount = item.flavor_count || 1;
         return `
-          <div class="fixed inset-0 z-40 bg-black/80 flex items-end sm:items-center justify-center p-3">
-            <div class="w-full max-w-md rounded-2xl bg-stone-900 border border-amber-500/40 p-5 space-y-4">
+          <div class="fixed inset-0 z-40 bg-stone-950/60 flex items-end sm:items-center justify-center p-3">
+            <div class="w-full max-w-md rounded-2xl bg-white border border-amber-500/40 p-5 space-y-4 shadow-xl">
               <div>
-                <div class="text-xs uppercase font-bold text-amber-400">Select ${maxCount > 1 ? "Up to " + maxCount + " Flavors" : "1 Flavor"}</div>
-                <h3 class="text-lg font-extrabold text-white">${escapeHtml(item.name)} — ${formatPeso(item.price)}</h3>
-                <p class="text-xs text-stone-400">Selected: ${state.pickedFlavors.length} / ${maxCount}</p>
+                <div class="text-xs uppercase font-bold text-amber-800">Select ${maxCount > 1 ? "Up to " + maxCount + " Flavors" : "1 Flavor"}</div>
+                <h3 class="text-lg font-extrabold text-[#1f1914]">${escapeHtml(item.name)} — ${formatPeso(item.price)}</h3>
+                <p class="text-xs text-stone-500">Selected: ${state.pickedFlavors.length} / ${maxCount}</p>
               </div>
               <div class="grid grid-cols-2 gap-2">
                 ${WING_FLAVORS.map((fl) => {
@@ -1704,14 +1720,14 @@
                   const selected = avail && state.pickedFlavors.includes(fl);
                   return `
                     <button type="button" data-flavor="${escapeHtml(fl)}" ${!avail ? "disabled" : ""} class="btn-flavor-choice tap-target px-3 py-2 rounded-xl text-xs font-bold border ${
-                      !avail ? "bg-stone-950/60 text-stone-500 border-stone-800" : selected ? "bg-amber-500 text-stone-950 border-amber-300" : "bg-stone-950 text-stone-200 border-stone-700"
+                      !avail ? "bg-stone-100 text-stone-400 border-stone-200" : selected ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-[#fbf7f0] text-stone-700 border-amber-900/15"
                     }">${escapeHtml(fl)}</button>
                   `;
                 }).join("")}
               </div>
               <div class="flex gap-2">
-                <button id="btn-cancel-flavor" class="tap-target flex-1 rounded-xl bg-stone-800 text-stone-200 font-bold text-sm">Cancel</button>
-                <button id="btn-confirm-flavor" ${state.pickedFlavors.length === 0 ? "disabled" : ""} class="tap-target flex-1 rounded-xl bg-amber-500 text-stone-950 font-extrabold text-sm">Add Item</button>
+                <button id="btn-cancel-flavor" class="tap-target flex-1 rounded-xl bg-[#f6efe2] text-stone-700 font-bold text-sm">Cancel</button>
+                <button id="btn-confirm-flavor" ${state.pickedFlavors.length === 0 ? "disabled" : ""} class="tap-target flex-1 rounded-xl bg-amber-500 text-[#1f1914] font-extrabold text-sm">Add Item</button>
               </div>
             </div>
           </div>
@@ -1725,45 +1741,46 @@
         const activePmObj = state.paymentMethods[f.paymentMethod] || DEFAULT_PAYMENT_METHODS.cash;
         const isElectronic = isElectronicMethod(f.paymentMethod);
         return `
-          <div class="fixed inset-0 z-40 bg-black/85 overflow-y-auto p-3 flex justify-center items-start scroll-smooth-ios">
-            <form id="form-customer-checkout" class="w-full max-w-lg rounded-2xl bg-stone-900 border border-amber-500/40 p-5 space-y-4 my-4">
+          <div class="fixed inset-0 z-40 bg-stone-950/65 overflow-y-auto p-3 flex justify-center items-start scroll-smooth-ios">
+            <form id="form-customer-checkout" class="w-full max-w-lg rounded-2xl bg-white border border-amber-500/40 p-5 space-y-4 my-4 shadow-xl">
               <div class="flex items-center justify-between">
-                <h2 class="text-lg font-extrabold text-white">Checkout</h2>
-                <button type="button" id="btn-close-checkout" class="tap-target px-3 rounded-lg bg-stone-800 text-xs font-bold text-stone-300">Close</button>
+                <h2 class="text-lg font-extrabold text-[#1f1914]">Checkout</h2>
+                <button type="button" id="btn-close-checkout" class="tap-target px-3 rounded-lg bg-[#f6efe2] text-xs font-bold text-stone-700">Close</button>
               </div>
               <div class="grid grid-cols-2 gap-2">
-                <button type="button" data-order-type="pickup" class="btn-order-type tap-target rounded-xl text-xs font-extrabold border ${!isDelivery ? "bg-amber-500 text-stone-950" : "bg-stone-950 text-stone-300 border-stone-700"}">Pickup</button>
-                <button type="button" data-order-type="delivery" class="btn-order-type tap-target rounded-xl text-xs font-extrabold border ${isDelivery ? "bg-amber-500 text-stone-950" : "bg-stone-950 text-stone-300 border-stone-700"}">Delivery</button>
+                <button type="button" data-order-type="pickup" class="btn-order-type tap-target rounded-xl text-xs font-extrabold border ${!isDelivery ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-[#fbf7f0] text-stone-700 border-amber-900/15"}">Pickup</button>
+                <button type="button" data-order-type="delivery" class="btn-order-type tap-target rounded-xl text-xs font-extrabold border ${isDelivery ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-[#fbf7f0] text-stone-700 border-amber-900/15"}">Delivery</button>
               </div>
-              <input id="input-cust-name" type="text" required value="${escapeHtml(f.customerName)}" placeholder="Full Name *" class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
-              <input id="input-cust-phone" type="tel" required value="${escapeHtml(f.phone)}" placeholder="Contact Number *" class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
+              <input id="input-cust-name" type="text" required value="${escapeHtml(f.customerName)}" placeholder="Full Name *" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
+              <input id="input-cust-phone" type="tel" required value="${escapeHtml(f.phone)}" placeholder="Contact Number *" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
               ${isDelivery ? `
-                <select id="select-delivery-loc" class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3 text-sm text-white">
+                <select id="select-delivery-loc" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]">
                   ${DELIVERY_LOCATIONS.map((l) => `<option value="${escapeHtml(l.name)}" ${f.deliveryLocation === l.name ? "selected" : ""}>${escapeHtml(l.name)} (Est. ${formatPeso(l.fee)})</option>`).join("")}
                 </select>
-                <input id="input-delivery-addr" type="text" value="${escapeHtml(f.deliveryAddress)}" placeholder="Delivery Address *" class="tap-target w-full rounded-xl bg-stone-950 border border-stone-700 px-3.5 text-sm text-white" />
+                <input id="input-delivery-addr" type="text" value="${escapeHtml(f.deliveryAddress)}" placeholder="Delivery Address *" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
               ` : ""}
               <div class="grid grid-cols-3 gap-2">
                 ${["cash", "gcash", "maribank"].map((pm) => {
                   const info = state.paymentMethods[pm];
                   return `<button type="button" data-pay-method="${pm}" ${!info?.available ? "disabled" : ""} class="btn-pay-method tap-target rounded-xl text-xs font-extrabold border ${
-                    !info?.available ? "bg-stone-950/60 text-stone-500 border-stone-800" : f.paymentMethod === pm ? "bg-amber-500 text-stone-950 border-amber-300" : "bg-stone-950 text-stone-200 border-stone-700"
+                    !info?.available ? "bg-stone-100 text-stone-400 border-stone-200" : f.paymentMethod === pm ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-[#fbf7f0] text-stone-700 border-amber-900/15"
                   }">${escapeHtml(info?.label || pm)}</button>`;
                 }).join("")}
               </div>
               ${isElectronic ? `
-                <div class="space-y-2 bg-stone-950 border border-amber-500/30 p-3 rounded-xl">
-                  ${activePmObj.qr_url ? `<img src="${escapeHtml(activePmObj.qr_url)}" class="max-h-56 mx-auto rounded-lg bg-white p-2" />` : ""}
-                  <input id="input-pay-proof" type="file" accept="image/*" class="block w-full text-xs text-stone-300" />
-                  <input id="input-pay-ref" type="text" value="${escapeHtml(f.paymentReference)}" placeholder="Reference Number *" class="tap-target w-full rounded-xl bg-stone-900 border border-stone-700 px-3.5 text-sm text-white" />
+                <div class="space-y-2 bg-[#fbf7f0] border border-amber-900/15 p-3 rounded-xl">
+                  ${activePmObj.qr_url ? `<img src="${escapeHtml(activePmObj.qr_url)}" class="max-h-56 mx-auto rounded-lg bg-white p-2 border border-amber-900/10" />` : ""}
+                  <input id="input-pay-proof" type="file" accept="image/*" class="block w-full text-xs text-stone-600" />
+                  <input id="input-pay-ref" type="text" value="${escapeHtml(f.paymentReference)}" placeholder="Reference Number *" class="tap-target w-full rounded-xl bg-white border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
                 </div>
               ` : ""}
-              <div class="text-xs flex justify-between font-bold text-amber-300">
+              <input id="input-order-notes" type="text" value="${escapeHtml(f.notes)}" placeholder="Other instructions / notes (optional)" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
+              <div class="text-xs flex justify-between font-bold text-amber-800">
                 <span>Subtotal: ${formatPeso(subtotal)}</span>
                 <span>${isDelivery ? `Est. Fee: ${formatPeso(estFee)}` : "Pickup: ₱0"}</span>
               </div>
-              ${state.checkoutError ? `<p class="text-xs text-rose-400 font-semibold">${escapeHtml(state.checkoutError)}</p>` : ""}
-              <button type="submit" ${state.submittingOrder ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 text-stone-950 font-extrabold text-sm">
+              ${state.checkoutError ? `<p class="text-xs text-rose-700 font-semibold">${escapeHtml(state.checkoutError)}</p>` : ""}
+              <button type="submit" ${state.submittingOrder ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 text-[#1f1914] font-extrabold text-sm">
                 ${state.submittingOrder ? "Submitting..." : "Place Order"}
               </button>
             </form>
@@ -1800,6 +1817,7 @@
             if ($("select-delivery-loc")) state.checkoutForm.deliveryLocation = $("select-delivery-loc").value;
             if ($("input-delivery-addr")) state.checkoutForm.deliveryAddress = $("input-delivery-addr").value;
             if ($("input-pay-ref")) state.checkoutForm.paymentReference = $("input-pay-ref").value;
+            if ($("input-order-notes")) state.checkoutForm.notes = $("input-order-notes").value;
           };
           $("form-customer-checkout").onchange = (e) => {
             if (e.target.id === "input-pay-proof") state.checkoutForm.proofFile = e.target.files?.[0] || null;
