@@ -1,6 +1,6 @@
 {
   "name": "THE HANGOVER CHEFS — THC Burger Project PH",
-  "short_name": "THC Menu",
+  "short_name": "THC Delivery",
   "description": "Order flavored wings, burgers, silog, and sisig from The Hangover Chefs in Maasin City.",
   "start_url": "/thc-menu/",
   "scope": "/thc-menu/",
