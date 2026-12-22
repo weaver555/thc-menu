@@ -125,6 +125,7 @@
       const DEFAULT_MESSENGER_URL = "https://www.facebook.com/share/1A1z3P7pya/";
       const DEFAULT_MAP_CENTER = [10.1325, 124.8448];
       const MAX_PROOF_BYTES = 10 * 1024 * 1024;
+      const NEW_CATEGORY_SENTINEL = "__NEW__";
 
       const WING_FLAVORS = [
         "Original", "Buffalo", "Cheesy", "Volcano", "Creamy",
@@ -243,10 +244,29 @@
         { sku: "ADDON-RICE", name: "Rice", category: "Add Ons", price: 25, requires_flavor: false, flavor_count: 0, available: true, stock_qty: null, image_url: "icon-192.png", desc: "Add on rice." }
       ];
 
-      const CATEGORIES = [
-        "All", "Burger w/ Fries", "Flavored Wings & Platters", "Silog",
+      const BASE_CATEGORIES = [
+        "Burger w/ Fries", "Flavored Wings & Platters", "Silog",
         "Ricemeal", "Fries", "Wombo Combo", "Add Ons"
       ];
+
+      function getAllCategories(includeAll = true) {
+        const seen = new Set();
+        const result = [];
+        const add = (c) => {
+          const clean = String(c || "").trim();
+          if (!clean) return;
+          const key = clean.toLowerCase();
+          if (!seen.has(key)) {
+            seen.add(key);
+            result.push(clean);
+          }
+        };
+        BASE_CATEGORIES.forEach(add);
+        if (state && Array.isArray(state.menu)) {
+          state.menu.forEach((m) => add(m.category));
+        }
+        return includeAll ? ["All", ...result] : result;
+      }
 
       const HISTORY_STATUSES = ["completed", "delivered", "cancelled", "canceled"];
 
@@ -432,6 +452,8 @@
           sku: "",
           name: "",
           category: "Burger w/ Fries",
+          isNewCategory: false,
+          newCategoryName: "",
           price: "",
           desc: "",
           imageUrl: "icon-192.png",
@@ -686,6 +708,8 @@
           sku: item.sku,
           name: item.name || "",
           category: item.category || "Burger w/ Fries",
+          isNewCategory: false,
+          newCategoryName: "",
           price: String(item.price ?? ""),
           desc: item.desc || "",
           imageUrl: item.image_url || "icon-192.png",
@@ -708,6 +732,8 @@
           sku: "",
           name: "",
           category: "Burger w/ Fries",
+          isNewCategory: false,
+          newCategoryName: "",
           price: "",
           desc: "",
           imageUrl: "icon-192.png",
@@ -727,11 +753,21 @@
         d.error = "";
         const rawSku = state.editingSku || d.sku;
         const cleanSku = String(rawSku || "").trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, "-");
+        const finalCategory = d.isNewCategory
+          ? String(d.newCategoryName || "").trim()
+          : String(d.category || "").trim();
+
         if (!cleanSku || !d.name.trim()) {
           d.error = "SKU and item name are required.";
           render();
           return;
         }
+        if (!finalCategory) {
+          d.error = "Please enter a name for the new category.";
+          render();
+          return;
+        }
+
         const fileToUpload = d.photoFile;
         d.saving = true;
         render();
@@ -757,7 +793,7 @@
           const { error } = await supabaseClient.rpc("upsert_menu_item", {
             p_sku: cleanSku,
             p_name: d.name.trim(),
-            p_category: d.category,
+            p_category: finalCategory,
             p_price: Number(d.price),
             p_image_url: imageUrl,
             p_description: d.desc.trim(),
@@ -773,11 +809,11 @@
           const wasEditing = Boolean(state.editingSku);
           state.editingSku = null;
           state.menuDraft = {
-            sku: "", name: "", category: "Burger w/ Fries", price: "", desc: "",
-            imageUrl: "icon-192.png", previewUrl: "", requiresFlavor: false, flavorCount: 0,
-            photoFile: null, saving: false, error: ""
+            sku: "", name: "", category: finalCategory, isNewCategory: false, newCategoryName: "",
+            price: "", desc: "", imageUrl: "icon-192.png", previewUrl: "",
+            requiresFlavor: false, flavorCount: 0, photoFile: null, saving: false, error: ""
           };
-          setToast(wasEditing ? `Updated ${cleanSku}.` : `Saved ${cleanSku} with photo.`);
+          setToast(wasEditing ? `Updated ${cleanSku} (${finalCategory}).` : `Saved ${cleanSku} in "${finalCategory}".`);
         } catch (err) {
           d.error = err?.message || "Could not save menu item.";
           d.saving = false;
@@ -1631,7 +1667,7 @@
 
       function renderManagerInspectorView(activeOrders, riderDeliveries, historyOrders) {
         const d = state.menuDraft;
-        const cats = CATEGORIES.filter((c) => c !== "All");
+        const cats = getAllCategories(false);
         const isEditing = Boolean(state.editingSku);
         const q = (state.managerMenuSearch || "").trim().toLowerCase();
         const filteredItems = state.menu.filter(
@@ -1694,9 +1730,18 @@
               </div>
               <input id="mgr-name" type="text" required value="${escapeHtml(d.name)}" placeholder="Item Name"
                 class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]" />
-              <select id="mgr-category" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]">
-                ${cats.map((c) => `<option value="${escapeHtml(c)}" ${d.category === c ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}
-              </select>
+
+              <div class="space-y-2">
+                <select id="mgr-category" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]">
+                  ${cats.map((c) => `<option value="${escapeHtml(c)}" ${!d.isNewCategory && d.category === c ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}
+                  <option value="${NEW_CATEGORY_SENTINEL}" ${d.isNewCategory ? "selected" : ""}>+ Add New Category...</option>
+                </select>
+                ${d.isNewCategory ? `
+                  <input id="mgr-new-category" type="text" required value="${escapeHtml(d.newCategoryName)}" placeholder="New category name (e.g. Drinks, Desserts)"
+                    class="tap-target w-full rounded-xl bg-amber-50 border border-amber-400 px-3 text-sm text-[#1f1914] font-semibold" />
+                ` : ""}
+              </div>
+
               <input id="mgr-desc" type="text" value="${escapeHtml(d.desc)}" placeholder="Short description"
                 class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]" />
               <div class="flex items-center gap-3 text-xs font-bold text-stone-700">
@@ -1731,7 +1776,7 @@
                         onerror="this.onerror=null;this.src='icon-192.png';" />
                       <div class="min-w-0">
                         <div class="text-xs font-extrabold text-[#1f1914] truncate">${escapeHtml(item.name)}</div>
-                        <div class="text-[11px] text-stone-500 truncate">${escapeHtml(item.sku)} • ${formatPeso(item.price)}</div>
+                        <div class="text-[11px] text-stone-500 truncate">${escapeHtml(item.category)} • ${formatPeso(item.price)}</div>
                       </div>
                     </div>
                     <button type="button" data-edit-sku="${escapeHtml(item.sku)}"
@@ -1752,6 +1797,7 @@
       }
 
       function renderCustomerView(filteredMenu) {
+        const categoriesList = getAllCategories(true);
         if (state.customerTab === "orders") {
           const ord = state.trackedOrderDetail;
           const isDeliv = ord && String(ord.order_type || "").toLowerCase() === "delivery";
@@ -1829,7 +1875,7 @@
             <input id="input-menu-search" type="search" value="${escapeHtml(state.searchQuery)}" placeholder="Search burgers, wings, silog, wombo..."
               class="tap-target w-full rounded-xl bg-white border border-amber-900/20 px-3.5 text-sm text-[#1f1914] shadow-sm" />
             <div class="flex gap-2 overflow-x-auto pb-1 scroll-smooth-ios">
-              ${CATEGORIES.map((cat) => `
+              ${categoriesList.map((cat) => `
                 <button data-cat="${escapeHtml(cat)}" class="btn-category tap-target px-3.5 rounded-full text-xs font-bold whitespace-nowrap border ${
                   state.selectedCategory === cat ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-white text-stone-700 border-amber-900/15"
                 }">${escapeHtml(cat)}</button>
@@ -2198,10 +2244,23 @@
             if ($("mgr-name")) state.menuDraft.name = $("mgr-name").value;
             if ($("mgr-price")) state.menuDraft.price = $("mgr-price").value;
             if ($("mgr-desc")) state.menuDraft.desc = $("mgr-desc").value;
+            if ($("mgr-new-category")) state.menuDraft.newCategoryName = $("mgr-new-category").value;
             if ($("mgr-flavor-count")) state.menuDraft.flavorCount = Number($("mgr-flavor-count").value) || 1;
           };
           $("form-manager-menu").onchange = (e) => {
-            if (e.target.id === "mgr-category") state.menuDraft.category = e.target.value;
+            if (e.target.id === "mgr-category") {
+              if (e.target.value === NEW_CATEGORY_SENTINEL) {
+                state.menuDraft.isNewCategory = true;
+                state.menuDraft.newCategoryName = "";
+              } else {
+                state.menuDraft.isNewCategory = false;
+                state.menuDraft.category = e.target.value;
+              }
+              render();
+              if (e.target.value === NEW_CATEGORY_SENTINEL) {
+                setTimeout(() => document.getElementById("mgr-new-category")?.focus(), 0);
+              }
+            }
             if (e.target.id === "mgr-req-flavor") {
               state.menuDraft.requiresFlavor = e.target.checked;
               state.menuDraft.flavorCount = e.target.checked ? Math.max(1, state.menuDraft.flavorCount || 1) : 0;
@@ -2277,52 +2336,15 @@
     (function () {
       if (!("serviceWorker" in navigator)) return;
 
-      const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
-      const banner = document.getElementById("thc-install-banner");
-      const btn = document.getElementById("thc-install-btn");
-      const iosModal = document.getElementById("thc-ios-modal");
-      const iosClose = document.getElementById("thc-ios-close");
+      const SW_VERSION = "2026-12-23-3"; // match sw.js
       const updateBanner = document.getElementById("thc-update-banner");
       const updateNowBtn = document.getElementById("thc-update-now-btn");
 
-      let deferredPrompt = null;
       let waitingWorker = null;
       let refreshing = false;
-      const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
-
-      if (!isStandalone) {
-        window.addEventListener("beforeinstallprompt", (e) => {
-          e.preventDefault();
-          deferredPrompt = e;
-          if (banner) banner.style.display = "block";
-        });
-
-        window.addEventListener("appinstalled", () => {
-          deferredPrompt = null;
-          if (banner) banner.style.display = "none";
-        });
-
-        if (isIos && banner) banner.style.display = "block";
-
-        if (btn) {
-          btn.addEventListener("click", async () => {
-            if (deferredPrompt) {
-              deferredPrompt.prompt();
-              await deferredPrompt.userChoice.catch(() => {});
-              deferredPrompt = null;
-              if (banner) banner.style.display = "none";
-            } else if (isIos && iosModal) {
-              iosModal.style.display = "flex";
-            }
-          });
-        }
-
-        if (iosClose && iosModal) {
-          iosClose.addEventListener("click", () => { iosModal.style.display = "none"; });
-        }
-      }
 
       function showUpdatePrompt(worker) {
+        if (!worker) return;
         waitingWorker = worker;
         if (updateBanner) updateBanner.style.display = "flex";
       }
@@ -2342,15 +2364,23 @@
 
       window.addEventListener("load", async () => {
         try {
-          const reg = await navigator.serviceWorker.register("/thc-menu/sw.js", { scope: "/thc-menu/" });
+          const reg = await navigator.serviceWorker.register(
+            `/thc-menu/sw.js?v=${encodeURIComponent(SW_VERSION)}`,
+            { scope: "/thc-menu/", updateViaCache: "none" }
+          );
+          await reg.update().catch(() => {});
           if (reg.waiting && navigator.serviceWorker.controller) showUpdatePrompt(reg.waiting);
+
           reg.addEventListener("updatefound", () => {
             const installing = reg.installing;
             if (!installing) return;
             installing.addEventListener("statechange", () => {
-              if (installing.state === "installed" && navigator.serviceWorker.controller) showUpdatePrompt(installing);
+              if (installing.state === "installed" && navigator.serviceWorker.controller) {
+                showUpdatePrompt(installing);
+              }
             });
           });
+
           document.addEventListener("visibilitychange", () => {
             if (document.visibilityState === "visible") reg.update().catch(() => {});
           });
