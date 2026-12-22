@@ -435,6 +435,7 @@
           price: "",
           desc: "",
           imageUrl: "icon-192.png",
+          previewUrl: "",
           requiresFlavor: false,
           flavorCount: 0,
           photoFile: null,
@@ -524,6 +525,13 @@
             state.toastMessage = "";
             render();
           }, 4500);
+        }
+      }
+
+      function clearMenuDraftPreview() {
+        if (state.menuDraft.previewUrl) {
+          try { URL.revokeObjectURL(state.menuDraft.previewUrl); } catch (_e) {}
+          state.menuDraft.previewUrl = "";
         }
       }
 
@@ -672,6 +680,7 @@
       function loadItemIntoManagerForm(sku) {
         const item = state.menu.find((m) => m.sku === sku);
         if (!item) return;
+        clearMenuDraftPreview();
         state.editingSku = item.sku;
         state.menuDraft = {
           sku: item.sku,
@@ -680,6 +689,7 @@
           price: String(item.price ?? ""),
           desc: item.desc || "",
           imageUrl: item.image_url || "icon-192.png",
+          previewUrl: "",
           requiresFlavor: Boolean(item.requires_flavor),
           flavorCount: Number(item.flavor_count) || 0,
           photoFile: null,
@@ -692,6 +702,7 @@
       }
 
       function resetManagerForm() {
+        clearMenuDraftPreview();
         state.editingSku = null;
         state.menuDraft = {
           sku: "",
@@ -700,6 +711,7 @@
           price: "",
           desc: "",
           imageUrl: "icon-192.png",
+          previewUrl: "",
           requiresFlavor: false,
           flavorCount: 0,
           photoFile: null,
@@ -720,17 +732,23 @@
           render();
           return;
         }
+        const fileToUpload = d.photoFile;
         d.saving = true;
         render();
 
         try {
           let imageUrl = (d.imageUrl || "icon-192.png").trim();
-          if (d.photoFile) {
-            const ext = (d.photoFile.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+          if (imageUrl.startsWith("blob:")) {
+            const currentItem = state.menu.find((m) => m.sku === cleanSku);
+            imageUrl = (currentItem?.image_url || "icon-192.png").trim();
+          }
+
+          if (fileToUpload) {
+            const ext = (fileToUpload.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
             const objectPath = `${cleanSku}/${Date.now()}.${ext}`;
             const { error: upErr } = await supabaseClient.storage
               .from("menu-photos")
-              .upload(objectPath, d.photoFile, { contentType: d.photoFile.type || "image/jpeg", upsert: true });
+              .upload(objectPath, fileToUpload, { contentType: fileToUpload.type || "image/jpeg", upsert: true });
             if (upErr) throw new Error("Photo upload failed: " + upErr.message);
             const { data: pub } = supabaseClient.storage.from("menu-photos").getPublicUrl(objectPath);
             imageUrl = pub?.publicUrl || imageUrl;
@@ -750,12 +768,14 @@
           });
           if (error) throw error;
 
+          clearMenuDraftPreview();
           await syncPublicMenuCatalog();
           const wasEditing = Boolean(state.editingSku);
           state.editingSku = null;
           state.menuDraft = {
             sku: "", name: "", category: "Burger w/ Fries", price: "", desc: "",
-            imageUrl: "icon-192.png", requiresFlavor: false, flavorCount: 0, photoFile: null, saving: false, error: ""
+            imageUrl: "icon-192.png", previewUrl: "", requiresFlavor: false, flavorCount: 0,
+            photoFile: null, saving: false, error: ""
           };
           setToast(wasEditing ? `Updated ${cleanSku}.` : `Saved ${cleanSku} with photo.`);
         } catch (err) {
@@ -1405,6 +1425,7 @@
         stopRiderGpsTracking();
         destroyInspectorMap();
         destroyCustomerMap();
+        clearMenuDraftPreview();
         if (staffPollTimer) { clearInterval(staffPollTimer); staffPollTimer = null; }
         if (trackingPollTimer) { clearInterval(trackingPollTimer); trackingPollTimer = null; }
         if (supabaseClient && state.entryPortal === "cashier") {
@@ -1620,6 +1641,7 @@
             item.sku.toLowerCase().includes(q) ||
             item.category.toLowerCase().includes(q)
         );
+        const activePreviewSrc = d.previewUrl || d.imageUrl || "icon-192.png";
 
         return `
           <div class="space-y-4">
@@ -1650,14 +1672,16 @@
                 ` : ""}
               </div>
 
-              ${isEditing ? `
+              ${isEditing || d.previewUrl ? `
                 <div class="flex items-center gap-3 rounded-xl bg-[#fbf7f0] border border-amber-900/10 p-2.5">
-                  <img src="${escapeHtml(d.imageUrl || "icon-192.png")}" alt="Current photo"
+                  <img src="${escapeHtml(activePreviewSrc)}" alt="Photo preview"
                     class="w-12 h-12 rounded-lg object-cover border border-amber-900/15 bg-white shrink-0"
                     onerror="this.onerror=null;this.src='icon-192.png';" />
                   <div class="text-[11px] text-stone-600 leading-tight">
-                    <div class="font-bold text-stone-800">Current photo kept automatically</div>
-                    <div>Leave file picker empty if only changing price or name.</div>
+                    <div class="font-bold text-stone-800">
+                      ${d.previewUrl ? `New photo ready: ${escapeHtml(d.photoFile?.name || "selected file")}` : "Current photo kept automatically"}
+                    </div>
+                    <div>${d.previewUrl ? "Tap Update Item & Photo to upload and save." : "Leave file picker empty if only changing price or name."}</div>
                   </div>
                 </div>
               ` : ""}
@@ -2183,7 +2207,15 @@
               state.menuDraft.flavorCount = e.target.checked ? Math.max(1, state.menuDraft.flavorCount || 1) : 0;
               render();
             }
-            if (e.target.id === "mgr-photo") state.menuDraft.photoFile = e.target.files?.[0] || null;
+            if (e.target.id === "mgr-photo") {
+              const file = e.target.files?.[0] || null;
+              clearMenuDraftPreview();
+              state.menuDraft.photoFile = file;
+              if (file) {
+                state.menuDraft.previewUrl = URL.createObjectURL(file);
+                render();
+              }
+            }
           };
           $("form-manager-menu").onsubmit = managerSaveMenuItem;
         }
