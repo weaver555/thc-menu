@@ -643,7 +643,11 @@
         if (!supabaseClient) return;
         try {
           const { data, error } = await supabaseClient.rpc("public_menu_catalog");
-          if (error || !Array.isArray(data) || data.length === 0) return;
+          if (error) {
+            console.warn("public_menu_catalog error:", error.message);
+            return;
+          }
+          if (!Array.isArray(data) || data.length === 0) return;
           const dbItems = data.map((row) => ({
             sku: row.sku,
             name: row.name,
@@ -659,7 +663,10 @@
           const dbSkus = new Set(dbItems.map((i) => i.sku));
           const extras = state.menu.filter((m) => !dbSkus.has(m.sku));
           state.menu = [...dbItems, ...extras];
-        } catch (_e) {}
+          render();
+        } catch (e) {
+          console.warn("syncPublicMenuCatalog failed:", e);
+        }
       }
 
       function loadItemIntoManagerForm(sku) {
