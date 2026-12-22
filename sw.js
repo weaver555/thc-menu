@@ -1,22 +1,19 @@
-const CACHE_NAME = "thc-pwa-v2";
-const STATIC_ASSETS = [
+// build: 2026-12-23-2  <-- bump on every small release
+const APP_VERSION = "thc-menu-2026-12-23-2";
+const CACHE_NAME = `thc-portals-${APP_VERSION}`;
+
+const CORE_ASSETS = [
   "/thc-menu/",
-  "/thc-menu/manifest.json",
-  "/thc-menu/manifest-cashier.json",
-  "/thc-menu/manifest-rider.json",
-  "/thc-menu/manifest-manager.json",
+  "/thc-menu/index.html",
   "/thc-menu/icon-192.png",
-  "/thc-menu/icon-512.png",
-  "/thc-menu/maribank-qr.jpg"
+  "/thc-menu/manifest-cashier.json",
+  "/thc-menu/manifest-manager.json",
+  "/thc-menu/manifest-rider.json"
 ];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      await Promise.allSettled(
-        STATIC_ASSETS.map((asset) => cache.add(asset))
-      );
-    })
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS))
   );
 });
 
@@ -25,9 +22,7 @@ self.addEventListener("activate", (event) => {
     caches.keys()
       .then((keys) =>
         Promise.all(
-          keys
-            .filter((key) => key !== CACHE_NAME)
-            .map((key) => caches.delete(key))
+          keys.filter((k) => k.startsWith("thc-portals-") && k !== CACHE_NAME).map((k) => caches.delete(k))
         )
       )
       .then(() => self.clients.claim())
@@ -41,51 +36,19 @@ self.addEventListener("message", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
-  const req = event.request;
-  if (req.method !== "GET") return;
+  if (event.request.method !== "GET") return;
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
 
-  const url = new URL(req.url);
-
-  // Always go straight to the network for Supabase, live orders, storage images, and map tiles
-  if (
-    url.hostname.includes("supabase.co") ||
-    url.hostname.includes("openstreetmap.org") ||
-    url.hostname.includes("unpkg.com") ||
-    url.hostname.includes("jsdelivr.net") ||
-    url.hostname.includes("tailwindcss.com")
-  ) {
-    return;
-  }
-
-  // Network-first for HTML / navigation (keeps ?page=manager, ?page=cashier, ?page=rider, ?renovation=1 fresh)
-  if (req.mode === "navigate" || req.headers.get("accept")?.includes("text/html")) {
+  if (event.request.mode === "navigate" || url.pathname.endsWith(".html")) {
     event.respondWith(
-      fetch(req, { cache: "no-store" })
+      fetch(event.request)
         .then((res) => {
-          if (res && res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put("/thc-menu/", copy)).catch(() => {});
-          }
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
           return res;
         })
-        .catch(() => caches.match(req, { ignoreSearch: true }).then((cached) => cached || caches.match("/thc-menu/")))
+        .catch(() => caches.match("/thc-menu/index.html"))
     );
-    return;
   }
-
-  // Stale-while-revalidate for icons, QR, and manifests so updates don't stay stuck forever
-  event.respondWith(
-    caches.match(req, { ignoreSearch: true }).then((cached) => {
-      const networkFetch = fetch(req)
-        .then((res) => {
-          if (res && res.ok && url.origin === self.location.origin) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || networkFetch;
-    })
-  );
 });
