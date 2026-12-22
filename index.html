@@ -426,6 +426,8 @@
         entryPortal,
         renovationMode: urlParams.get("renovation") === "1",
         renovationNote: "Menu & photo upgrade in progress. Existing order tracking stays live.",
+        managerMenuSearch: "",
+        editingSku: null,
         menuDraft: {
           sku: "",
           name: "",
@@ -660,11 +662,52 @@
         } catch (_e) {}
       }
 
+      function loadItemIntoManagerForm(sku) {
+        const item = state.menu.find((m) => m.sku === sku);
+        if (!item) return;
+        state.editingSku = item.sku;
+        state.menuDraft = {
+          sku: item.sku,
+          name: item.name || "",
+          category: item.category || "Burger w/ Fries",
+          price: String(item.price ?? ""),
+          desc: item.desc || "",
+          imageUrl: item.image_url || "icon-192.png",
+          requiresFlavor: Boolean(item.requires_flavor),
+          flavorCount: Number(item.flavor_count) || 0,
+          photoFile: null,
+          saving: false,
+          error: ""
+        };
+        render();
+        const formEl = document.getElementById("form-manager-menu");
+        if (formEl) formEl.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+
+      function resetManagerForm() {
+        state.editingSku = null;
+        state.menuDraft = {
+          sku: "",
+          name: "",
+          category: "Burger w/ Fries",
+          price: "",
+          desc: "",
+          imageUrl: "icon-192.png",
+          requiresFlavor: false,
+          flavorCount: 0,
+          photoFile: null,
+          saving: false,
+          error: ""
+        };
+        render();
+      }
+
       async function managerSaveMenuItem(e) {
         e.preventDefault();
         const d = state.menuDraft;
         d.error = "";
-        const cleanSku = String(d.sku || "").trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, "-");
+        const rawSku = state.editingSku || d.sku;
+        const cleanSku = String(rawSku || "").trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, "-");
         if (!cleanSku || !d.name.trim()) {
           d.error = "SKU and item name are required.";
           render();
@@ -701,11 +744,13 @@
           if (error) throw error;
 
           await syncPublicMenuCatalog();
+          const wasEditing = Boolean(state.editingSku);
+          state.editingSku = null;
           state.menuDraft = {
             sku: "", name: "", category: "Burger w/ Fries", price: "", desc: "",
             imageUrl: "icon-192.png", requiresFlavor: false, flavorCount: 0, photoFile: null, saving: false, error: ""
           };
-          setToast(`Saved ${cleanSku} with photo.`);
+          setToast(wasEditing ? `Updated ${cleanSku}.` : `Saved ${cleanSku} with photo.`);
         } catch (err) {
           d.error = err?.message || "Could not save menu item.";
           d.saving = false;
@@ -1559,6 +1604,16 @@
       function renderManagerInspectorView(activeOrders, riderDeliveries, historyOrders) {
         const d = state.menuDraft;
         const cats = CATEGORIES.filter((c) => c !== "All");
+        const isEditing = Boolean(state.editingSku);
+        const q = (state.managerMenuSearch || "").trim().toLowerCase();
+        const filteredItems = state.menu.filter(
+          (item) =>
+            !q ||
+            item.name.toLowerCase().includes(q) ||
+            item.sku.toLowerCase().includes(q) ||
+            item.category.toLowerCase().includes(q)
+        );
+
         return `
           <div class="space-y-4">
             <div class="grid grid-cols-3 gap-2 text-center">
@@ -1576,11 +1631,33 @@
               </div>
             </div>
 
-            <form id="form-manager-menu" class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-3 shadow-sm">
-              <h2 class="text-sm font-extrabold text-amber-900 uppercase">➕ Add / Edit Menu Item & Photo</h2>
+            <form id="form-manager-menu" class="rounded-2xl bg-white border ${isEditing ? "border-sky-400 ring-2 ring-sky-200" : "border-amber-900/15"} p-4 space-y-3 shadow-sm">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="text-sm font-extrabold ${isEditing ? "text-sky-900" : "text-amber-900"} uppercase">
+                  ${isEditing ? `✏️ Editing: ${escapeHtml(state.editingSku)}` : "➕ Add / Edit Menu Item & Photo"}
+                </h2>
+                ${isEditing ? `
+                  <button type="button" id="btn-mgr-cancel-edit" class="px-2.5 py-1 rounded-lg bg-[#f6efe2] text-stone-700 text-[11px] font-bold">
+                    Cancel Edit
+                  </button>
+                ` : ""}
+              </div>
+
+              ${isEditing ? `
+                <div class="flex items-center gap-3 rounded-xl bg-[#fbf7f0] border border-amber-900/10 p-2.5">
+                  <img src="${escapeHtml(d.imageUrl || "icon-192.png")}" alt="Current photo"
+                    class="w-12 h-12 rounded-lg object-cover border border-amber-900/15 bg-white shrink-0"
+                    onerror="this.onerror=null;this.src='icon-192.png';" />
+                  <div class="text-[11px] text-stone-600 leading-tight">
+                    <div class="font-bold text-stone-800">Current photo kept automatically</div>
+                    <div>Leave file picker empty if only changing price or name.</div>
+                  </div>
+                </div>
+              ` : ""}
+
               <div class="grid grid-cols-2 gap-2">
-                <input id="mgr-sku" type="text" required value="${escapeHtml(d.sku)}" placeholder="SKU (e.g. BWF-NEW)"
-                  class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]" />
+                <input id="mgr-sku" type="text" required value="${escapeHtml(d.sku)}" ${isEditing ? "readonly" : ""} placeholder="SKU (e.g. BWF-NEW)"
+                  class="tap-target w-full rounded-xl ${isEditing ? "bg-stone-100 text-stone-500 cursor-not-allowed" : "bg-[#fbf7f0] text-[#1f1914]"} border border-amber-900/20 px-3 text-sm" />
                 <input id="mgr-price" type="number" min="0" step="1" required value="${escapeHtml(d.price)}" placeholder="Price ₱"
                   class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]" />
               </div>
@@ -1599,14 +1676,41 @@
                 ${d.requiresFlavor ? `<input id="mgr-flavor-count" type="number" min="1" max="6" value="${escapeHtml(d.flavorCount || 1)}" class="w-16 rounded-lg bg-[#fbf7f0] border border-amber-900/20 px-2 py-1 text-xs" />` : ""}
               </div>
               <div class="space-y-1">
-                <label class="block text-xs font-bold text-stone-600">Item Photo (optional)</label>
+                <label class="block text-xs font-bold text-stone-600">${isEditing ? "Replace Photo (optional)" : "Item Photo (optional)"}</label>
                 <input id="mgr-photo" type="file" accept="image/*" class="block w-full text-xs text-stone-600" />
               </div>
               ${d.error ? `<p class="text-xs text-rose-700 font-semibold">${escapeHtml(d.error)}</p>` : ""}
-              <button type="submit" ${d.saving ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 text-[#1f1914] font-extrabold text-sm">
-                ${d.saving ? "Uploading & Saving..." : "Save Menu Item"}
+              <button type="submit" ${d.saving ? "disabled" : ""} class="tap-target w-full rounded-xl ${isEditing ? "bg-sky-600 text-white" : "bg-amber-500 text-[#1f1914]"} font-extrabold text-sm">
+                ${d.saving ? "Uploading & Saving..." : isEditing ? "Update Item & Photo" : "Save Menu Item"}
               </button>
             </form>
+
+            <section class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-3 shadow-sm">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="text-sm font-extrabold text-amber-900 uppercase">📋 Tap Item to Edit (${filteredItems.length})</h2>
+              </div>
+              <input id="input-mgr-menu-search" type="search" value="${escapeHtml(state.managerMenuSearch)}" placeholder="Search item name, SKU, or category..."
+                class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]" />
+              <div class="divide-y divide-amber-900/10 max-h-96 overflow-y-auto scroll-smooth-ios">
+                ${filteredItems.map((item) => `
+                  <div class="py-2.5 flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                      <img src="${escapeHtml(item.image_url || "icon-192.png")}" loading="lazy" alt="${escapeHtml(item.name)}"
+                        class="w-11 h-11 rounded-lg object-cover border border-amber-900/10 bg-[#fbf7f0] shrink-0"
+                        onerror="this.onerror=null;this.src='icon-192.png';" />
+                      <div class="min-w-0">
+                        <div class="text-xs font-extrabold text-[#1f1914] truncate">${escapeHtml(item.name)}</div>
+                        <div class="text-[11px] text-stone-500 truncate">${escapeHtml(item.sku)} • ${formatPeso(item.price)}</div>
+                      </div>
+                    </div>
+                    <button type="button" data-edit-sku="${escapeHtml(item.sku)}"
+                      class="btn-mgr-edit-item tap-target px-3 rounded-lg bg-[#fbf7f0] hover:bg-amber-100 border border-amber-900/20 text-amber-900 text-xs font-extrabold shrink-0">
+                      Edit
+                    </button>
+                  </div>
+                `).join("")}
+              </div>
+            </section>
 
             <section class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-2.5 shadow-sm">
               <h2 class="text-sm font-extrabold text-amber-900 uppercase">🛵 Live Rider Map</h2>
@@ -2059,7 +2163,7 @@
         });
         if ($("form-manager-menu")) {
           $("form-manager-menu").oninput = () => {
-            if ($("mgr-sku")) state.menuDraft.sku = $("mgr-sku").value;
+            if (!state.editingSku && $("mgr-sku")) state.menuDraft.sku = $("mgr-sku").value;
             if ($("mgr-name")) state.menuDraft.name = $("mgr-name").value;
             if ($("mgr-price")) state.menuDraft.price = $("mgr-price").value;
             if ($("mgr-desc")) state.menuDraft.desc = $("mgr-desc").value;
@@ -2076,6 +2180,21 @@
           };
           $("form-manager-menu").onsubmit = managerSaveMenuItem;
         }
+        if ($("btn-mgr-cancel-edit")) $("btn-mgr-cancel-edit").onclick = resetManagerForm;
+        if ($("input-mgr-menu-search")) {
+          $("input-mgr-menu-search").oninput = (e) => {
+            state.managerMenuSearch = e.target.value;
+            render();
+            const inp = document.getElementById("input-mgr-menu-search");
+            if (inp) {
+              inp.focus();
+              inp.setSelectionRange(inp.value.length, inp.value.length);
+            }
+          };
+        }
+        document.querySelectorAll(".btn-mgr-edit-item").forEach((b) => {
+          b.onclick = () => loadItemIntoManagerForm(b.dataset.editSku);
+        });
         if ($("form-staff-login")) {
           $("form-staff-login").oninput = () => {
             state.staffEmail = $("input-staff-email")?.value || "";
