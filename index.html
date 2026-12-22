@@ -534,6 +534,70 @@
         }
       }
 
+      function normalizeTrackedOrderRow(data) {
+        if (!data) return null;
+        if (typeof data === "object" && !Array.isArray(data) && Object.prototype.hasOwnProperty.call(data, "ok")) {
+          return data.ok && data.order ? data.order : null;
+        }
+        const row = Array.isArray(data) ? data[0] : data;
+        return row && typeof row === "object" ? row : null;
+      }
+
+      async function trackOrderLookup(rawInput, localOrders = []) {
+        const cleaned = String(rawInput || "").replace(/^#/, "").trim();
+        if (!cleaned) {
+          return { ok: false, message: "Enter a tracking token, THC code, or order number." };
+        }
+        if (!supabaseClient) {
+          return { ok: false, message: "Tracking service is not connected yet." };
+        }
+
+        const localMatch = (localOrders || []).find(
+          (o) =>
+            String(o.order_number || "") === cleaned ||
+            String(o.tracking_code || "").toUpperCase() === cleaned.toUpperCase() ||
+            String(o.tracking_token || "").toLowerCase() === cleaned.toLowerCase() ||
+            (cleaned.length >= 16 && String(o.tracking_token || "").toLowerCase().startsWith(cleaned.toLowerCase()))
+        );
+        const queryValue = localMatch?.tracking_token || cleaned;
+
+        let rpcError = null;
+        try {
+          const { data, error } = await supabaseClient.rpc("get_order_tracking", { p_lookup: queryValue });
+          if (!error) {
+            const order = normalizeTrackedOrderRow(data);
+            if (order) return { ok: true, order };
+          } else {
+            rpcError = error;
+          }
+        } catch (err) {
+          rpcError = err;
+        }
+
+        try {
+          const { data, error } = await supabaseClient.rpc("customer_order_tracking", { p_tracking_token: queryValue });
+          if (!error) {
+            const order = normalizeTrackedOrderRow(data);
+            if (order) return { ok: true, order };
+          } else if (!rpcError) {
+            rpcError = error;
+          }
+        } catch (err) {
+          if (!rpcError) rpcError = err;
+        }
+
+        if (rpcError && !/not found|does not exist/i.test(String(rpcError.message || ""))) {
+          return { ok: false, message: `Tracking service error: ${rpcError.message}` };
+        }
+        return {
+          ok: false,
+          message:
+            cleaned.length === 32
+              ? "Token looks truncated—use the full tracking link, THC code, or order #."
+              : "No order matched that tracking token or order number."
+        };
+      }
+
       async function initSupabase(silent) {
         try {
           supabaseClient = window.supabase.createClient(state.sbUrl.trim(), state.sbAnonKey.trim());
@@ -911,28 +975,26 @@
       }
 
       async function pollTrackedOrderNow(tokenOrNumber) {
-        const query = String(tokenOrNumber || state.lookupTokenInput || state.trackedOrderDetail?.order_number || "").trim();
+        const query = String(tokenOrNumber || state.lookupTokenInput || state.trackedOrderDetail?.tracking_token || state.trackedOrderDetail?.order_number || "").trim();
         if (!query || !supabaseClient || !state.liveMode) return;
         if (state.entryPortal !== "customer" || state.customerTab !== "orders") return;
         try {
-          const { data, error } = await supabaseClient.rpc("customer_order_tracking", { p_tracking_token: query });
-          if (!error && data) {
-            const row = Array.isArray(data) ? data[0] : data;
-            if (row && typeof row === "object") {
-              const prev = state.trackedOrderDetail || {};
-              const changed =
-                String(prev.status || "") !== String(row.status || "") ||
-                String(prev.rider_status || "") !== String(row.rider_status || "") ||
-                Number(prev.rider_lat) !== Number(row.rider_lat) ||
-                Number(prev.rider_lng) !== Number(row.rider_lng) ||
-                String(prev.rider_updated_at || "") !== String(row.rider_updated_at || "");
-              state.trackedOrderDetail = { ...prev, ...row };
-              if (changed) {
-                if (row.rider_status && row.rider_status !== prev.rider_status) playCustomerNotificationChime();
-                render();
-              } else {
-                mountOrUpdateCustomerMap();
-              }
+          const res = await trackOrderLookup(query, state.customerOrders);
+          const row = res.ok ? res.order : null;
+          if (row && typeof row === "object") {
+            const prev = state.trackedOrderDetail || {};
+            const changed =
+              String(prev.status || "") !== String(row.status || "") ||
+              String(prev.rider_status || "") !== String(row.rider_status || "") ||
+              Number(prev.rider_lat) !== Number(row.rider_lat) ||
+              Number(prev.rider_lng) !== Number(row.rider_lng) ||
+              String(prev.rider_updated_at || "") !== String(row.rider_updated_at || "");
+            state.trackedOrderDetail = { ...prev, ...row };
+            if (changed) {
+              if (row.rider_status && row.rider_status !== prev.rider_status) playCustomerNotificationChime();
+              render();
+            } else {
+              mountOrUpdateCustomerMap();
             }
           }
         } catch (_e) {}
@@ -1084,8 +1146,9 @@
 
           const { data: trackedRes, error: trackedErr } = await supabaseClient.rpc("submit_customer_order_with_tracking", rpcParams);
           if (trackedErr) throw trackedErr;
-          const row = Array.isArray(trackedRes) ? trackedRes[0] : trackedRes;
+          const row = normalizeTrackedOrderRow(trackedRes) || (Array.isArray(trackedRes) ? trackedRes[0] : trackedRes);
           const orderNumber = String(row?.order_number || "");
+          const trackingCode = String(row?.tracking_code || "");
           const trackingToken = String(row?.tracking_token || "");
 
           let uploadedProofPath = "";
@@ -1107,14 +1170,15 @@
 
           const receipt = {
             order_number: orderNumber,
+            tracking_code: trackingCode,
             tracking_token: trackingToken,
             created_at: new Date().toISOString(),
             order_type: form.orderType,
             payment_method: selectedMethod,
             payment_proof_path: uploadedProofPath,
             payment_proof_url: uploadedProofUrl,
-            food_subtotal: subtotal,
-            delivery_fee_estimate: getEstimatedDeliveryFee(),
+            food_subtotal: row?.food_subtotal ?? subtotal,
+            delivery_fee_estimate: row?.delivery_fee ?? getEstimatedDeliveryFee(),
             summary: state.cart.map((c) => `${c.quantity}x ${c.name}${c.flavor ? ` [${c.flavor}]` : ""}`).join(", ")
           };
 
@@ -1128,7 +1192,7 @@
           state.checkoutForm.notes = "";
           clearProofPreview();
           state.customerTab = "orders";
-          state.lookupTokenInput = trackingToken || orderNumber;
+          state.lookupTokenInput = trackingToken || trackingCode || orderNumber;
           await fetchCustomerTracking(state.lookupTokenInput);
           setToast("Order submitted! Tracking live.");
         } catch (err) {
@@ -1140,20 +1204,25 @@
       }
 
       async function fetchCustomerTracking(tokenOrNumber) {
-        const query = String(tokenOrNumber || "").trim();
-        if (!query) return;
+        const query = String(tokenOrNumber ?? state.lookupTokenInput ?? "").trim();
+        if (!query) {
+          state.trackingMessage = "Enter a tracking token, THC code, or order number.";
+          render();
+          return;
+        }
+        state.lookupTokenInput = query;
         state.trackingLoading = true;
         state.trackingMessage = "";
         render();
         try {
-          const { data, error } = await supabaseClient.rpc("customer_order_tracking", { p_tracking_token: query });
-          if (error) throw error;
-          const row = Array.isArray(data) ? data[0] : data;
-          if (row) {
-            state.trackedOrderDetail = row;
-            if (row.order_number) subscribeCustomerOrderRealtime(row.order_number, query);
+          const res = await trackOrderLookup(query, state.customerOrders);
+          if (!res.ok || !res.order) {
+            state.trackingMessage = res.message || "No order matched that tracking token or order number.";
           } else {
-            state.trackingMessage = "No order matched that tracking token or order number.";
+            const row = res.order;
+            state.trackedOrderDetail = row;
+            if (row.tracking_token) state.lookupTokenInput = row.tracking_token;
+            if (row.order_number) subscribeCustomerOrderRealtime(row.order_number, row.tracking_token || query);
           }
         } catch (err) {
           state.trackingMessage = err?.message || "Could not look up order.";
@@ -1426,17 +1495,26 @@
               <section class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-3 shadow-sm">
                 <h2 class="text-base font-extrabold text-[#1f1914]">Track Order & Live Rider</h2>
                 <div class="flex gap-2">
-                  <input id="input-lookup-token" type="text" value="${escapeHtml(state.lookupTokenInput)}" placeholder="Tracking token or order #"
+                  <input id="input-lookup-token" type="text" value="${escapeHtml(state.lookupTokenInput)}" placeholder="Tracking token, THC code, or order #"
                     class="tap-target flex-1 rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
-                  <button id="btn-lookup-order" class="tap-target px-4 rounded-xl bg-amber-500 text-[#1f1914] font-bold text-sm">Track</button>
+                  <button type="button" id="btn-lookup-order" ${state.trackingLoading ? "disabled" : ""} class="tap-target px-4 rounded-xl bg-amber-500 text-[#1f1914] font-bold text-sm">
+                    ${state.trackingLoading ? "..." : "Track"}
+                  </button>
                 </div>
                 ${state.trackingMessage ? `<p class="text-xs text-rose-700">${escapeHtml(state.trackingMessage)}</p>` : ""}
               </section>
               ${ord ? `
                 <section class="rounded-2xl bg-white border border-amber-500/40 p-4 space-y-3 shadow-sm">
-                  <div class="flex justify-between items-center">
-                    <span class="font-extrabold text-[#1f1914]">#${escapeHtml(ord.order_number)}</span>
+                  <div class="flex justify-between items-center gap-2">
+                    <div>
+                      <span class="font-extrabold text-[#1f1914]">#${escapeHtml(ord.order_number)}</span>
+                      ${ord.tracking_code ? `<span class="ml-2 text-xs font-bold text-amber-800">${escapeHtml(ord.tracking_code)}</span>` : ""}
+                    </div>
                     <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(ord.status)}</span>
+                  </div>
+                  <div class="text-xs text-stone-600 flex flex-wrap justify-between gap-2">
+                    <span>Type: <strong class="uppercase">${escapeHtml(ord.order_type || "—")}</strong></span>
+                    <span>Subtotal: <strong>${formatPeso(ord.food_subtotal)}</strong> • Fee: <strong>${formatPeso(ord.delivery_fee)}</strong> • Total: <strong>${formatPeso(ord.total_amount)}</strong></span>
                   </div>
                   ${isDeliv ? `
                     <div id="customer-rider-map" class="w-full h-64 rounded-xl overflow-hidden border border-amber-900/15 z-10"></div>
@@ -1450,15 +1528,18 @@
               <section class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-2.5 shadow-sm">
                 <h3 class="text-base font-extrabold text-[#1f1914]">Your Orders</h3>
                 ${state.customerOrders.length === 0 ? `<p class="text-sm text-stone-500">No orders on this device yet.</p>` :
-                  state.customerOrders.map((o) => `
-                    <div class="rounded-xl bg-[#fbf7f0] border border-amber-900/15 p-3 flex items-center justify-between gap-2">
-                      <div class="min-w-0">
-                        <div class="font-bold text-sm text-[#1f1914]">#${escapeHtml(o.order_number)}</div>
-                        <div class="text-xs text-stone-500 truncate">${escapeHtml(o.summary || "")}</div>
+                  state.customerOrders.map((o) => {
+                    const lookupRef = o.tracking_token || o.tracking_code || o.order_number;
+                    return `
+                      <div class="rounded-xl bg-[#fbf7f0] border border-amber-900/15 p-3 flex items-center justify-between gap-2">
+                        <div class="min-w-0">
+                          <div class="font-bold text-sm text-[#1f1914]">#${escapeHtml(o.order_number)}${o.tracking_code ? ` • ${escapeHtml(o.tracking_code)}` : ""}</div>
+                          <div class="text-xs text-stone-500 truncate">${escapeHtml(o.summary || "")}</div>
+                        </div>
+                        <button type="button" data-select-token="${escapeHtml(lookupRef)}" class="btn-select-history tap-target px-3 rounded-lg bg-white border border-amber-900/15 text-amber-800 text-xs font-bold">Track</button>
                       </div>
-                      <button data-select-token="${escapeHtml(o.tracking_token || o.order_number)}" class="btn-select-history tap-target px-3 rounded-lg bg-white border border-amber-900/15 text-amber-800 text-xs font-bold">Track</button>
-                    </div>
-                  `).join("")}
+                    `;
+                  }).join("")}
               </section>
             </div>
           `;
@@ -1825,9 +1906,18 @@
           };
           $("form-customer-checkout").onsubmit = handleCustomerCheckoutSubmit;
         }
-        if ($("input-lookup-token")) $("input-lookup-token").oninput = (e) => { state.lookupTokenInput = e.target.value; };
+        if ($("input-lookup-token")) {
+          $("input-lookup-token").oninput = (e) => { state.lookupTokenInput = e.target.value; };
+          $("input-lookup-token").onkeydown = (e) => {
+            if (e.key === "Enter") { e.preventDefault(); fetchCustomerTracking(state.lookupTokenInput); }
+          };
+        }
         if ($("btn-lookup-order")) $("btn-lookup-order").onclick = () => fetchCustomerTracking(state.lookupTokenInput);
-        document.querySelectorAll(".btn-select-history").forEach((b) => b.onclick = () => { state.lookupTokenInput = b.dataset.selectToken; fetchCustomerTracking(b.dataset.selectToken); });
+        document.querySelectorAll(".btn-select-history").forEach((b) => b.onclick = () => {
+          const ref = b.dataset.selectToken || "";
+          state.lookupTokenInput = ref;
+          fetchCustomerTracking(ref);
+        });
         if ($("form-staff-login")) {
           $("form-staff-login").oninput = () => {
             state.staffEmail = $("input-staff-email")?.value || "";
@@ -1857,7 +1947,7 @@
 
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible") {
-          if (state.trackedOrderDetail) pollTrackedOrderNow(state.lookupTokenInput || state.trackedOrderDetail.order_number);
+          if (state.trackedOrderDetail) pollTrackedOrderNow(state.lookupTokenInput || state.trackedOrderDetail.tracking_token || state.trackedOrderDetail.order_number);
           if (state.staffSession && state.entryPortal !== "customer") loadStaffOrders(true);
         }
       });
