@@ -2366,7 +2366,7 @@
     (function () {
       if (!("serviceWorker" in navigator)) return;
 
-      const SW_VERSION = "2026-12-23-4"; // match sw.js
+      const SW_VERSION = "2026-12-23-5"; // match sw.js
       const updateBanner = document.getElementById("thc-update-banner");
       const updateNowBtn = document.getElementById("thc-update-now-btn");
 
@@ -2415,6 +2415,68 @@
             if (document.visibilityState === "visible") reg.update().catch(() => {});
           });
         } catch (_e) {}
+      });
+    })();
+  </script>
+
+  <script>
+    (function () {
+      const installBanner = document.getElementById("thc-install-banner");
+      const installBtn = document.getElementById("thc-install-btn");
+      const iosModal = document.getElementById("thc-ios-modal");
+      const iosCloseBtn = document.getElementById("thc-ios-close");
+
+      if (!installBanner || !installBtn) return;
+
+      const ua = navigator.userAgent || "";
+      const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      const isStandalone =
+        window.matchMedia("(display-mode: standalone)").matches ||
+        window.navigator.standalone === true;
+
+      if (isStandalone) {
+        installBanner.style.display = "none";
+        return;
+      }
+
+      let deferredPrompt = null;
+
+      if (isIos) {
+        installBanner.style.display = "block";
+      }
+
+      window.addEventListener("beforeinstallprompt", (event) => {
+        event.preventDefault();
+        deferredPrompt = event;
+        installBanner.style.display = "block";
+      });
+
+      installBtn.addEventListener("click", async () => {
+        if (deferredPrompt) {
+          deferredPrompt.prompt();
+          await deferredPrompt.userChoice.catch(() => {});
+          deferredPrompt = null;
+          installBanner.style.display = "none";
+          return;
+        }
+        if (isIos && iosModal) {
+          iosModal.style.display = "flex";
+        }
+      });
+
+      if (iosCloseBtn && iosModal) {
+        iosCloseBtn.addEventListener("click", () => {
+          iosModal.style.display = "none";
+        });
+        iosModal.addEventListener("click", (event) => {
+          if (event.target === iosModal) iosModal.style.display = "none";
+        });
+      }
+
+      window.addEventListener("appinstalled", () => {
+        deferredPrompt = null;
+        installBanner.style.display = "none";
+        if (iosModal) iosModal.style.display = "none";
       });
     })();
   </script>
