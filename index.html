@@ -117,7 +117,8 @@
         SB_URL: "thc_sb_url",
         SB_KEY: "thc_sb_anon_key",
         MESSENGER_URL: "thc_messenger_url",
-        FLAVORS: "thc_wing_flavor_availability"
+        FLAVORS: "thc_wing_flavor_availability",
+        LOYVERSE_COPIED: "thc_loyverse_copied"
       };
 
       const DEFAULT_SB_URL = "https://urkfayyrpmgcqfmsgshu.supabase.co";
@@ -187,7 +188,7 @@
         cash: {
           method: "cash", label: "Cash", available: true,
           account_name: null, account_hint: null, qr_url: null,
-          instructions: "Pay exact cash upon pickup or delivery."
+          instructions: "Pay exact cash or enter your bill amount so the rider can prepare change."
         },
         gcash: {
           method: "gcash", label: "GCash", available: false,
@@ -321,6 +322,19 @@
           Math.abs(nLat) <= 90 && Math.abs(nLng) <= 180 && !(nLat === 0 && nLng === 0);
       }
 
+      function extractOrderItems(order) {
+        if (!order) return [];
+        if (Array.isArray(order.items) && order.items.length > 0) return order.items;
+        if (Array.isArray(order.order_items) && order.order_items.length > 0) return order.order_items;
+        return [];
+      }
+
+      function extractCashTenderFromNotes(order) {
+        const raw = String(order?.notes ?? order?.customer_notes ?? order?.instructions ?? "");
+        const match = raw.match(/CASH TENDER:\s*₱?\s*([0-9,]+(?:\.[0-9]+)?)/i);
+        return match ? Number(match[1].replace(/,/g, "")) : null;
+      }
+
       async function compressMenuPhoto(file, maxWidth = 900, quality = 0.78) {
         return new Promise((resolve) => {
           const img = new Image();
@@ -381,9 +395,9 @@
           ? "PICKUP"
           : [order.delivery_location, order.delivery_address].filter(Boolean).join(" - ");
         const cell = order.phone || "";
-        const ordersList = (items || [])
-          .map((i) => `${i.quantity || 1}x ${i.name || i.product_name || ""}${i.flavor ? ` (${i.flavor})` : ""}`.trim())
-          .join(", ");
+        const ordersList = (items || []).length > 0
+          ? items.map((i) => `${i.quantity || 1}x ${i.name || i.product_name || ""}${i.flavor ? ` (${i.flavor})` : ""}`.trim()).join(", ")
+          : (order.summary || "");
 
         const computedTotal = order.final_total !== null && order.final_total !== undefined
           ? Number(order.final_total)
@@ -400,6 +414,11 @@
           order.notes ?? order.customer_notes ?? order.instructions ?? order.other_instructions ?? ""
         ).trim();
 
+        const tender = extractCashTenderFromNotes(order);
+        const changeLine = String(order.payment_method || "").toLowerCase() === "cash" && tender !== null && Number.isFinite(tender)
+          ? `CASH TENDER: ${formatPeso(tender)} | EST. CHANGE: ${formatPeso(Math.max(0, tender - computedTotal))}`
+          : "";
+
         const lines = [
           "❗ PA-FILL UP IF MU-ORDER ❗", "",
           `NAME: ${name}`,
@@ -409,14 +428,13 @@
           `CASH AMOUNT: ${formatPeso(computedTotal)} [${payLabel}]`
         ];
 
-        if (notes) {
-          lines.push(`NOTES / INSTRUCTIONS: ${notes}`);
-        }
+        if (changeLine) lines.push(changeLine);
+        if (notes) lines.push(`NOTES / INSTRUCTIONS: ${notes}`);
 
         return lines.join("\n");
       }
 
-      async function copyLoyverseOrder(btn, encodedText) {
+      async function copyLoyverseOrder(btn, encodedText, orderNumber) {
         const text = decodeURIComponent(encodedText);
         let copied = false;
         if (navigator.clipboard && window.isSecureContext) {
@@ -432,6 +450,15 @@
           ta.select();
           try { document.execCommand("copy"); } catch (_e) {}
           document.body.removeChild(ta);
+        }
+        if (orderNumber) {
+          state.loyverseCopied = {
+            ...state.loyverseCopied,
+            [String(orderNumber)]: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          };
+          writeJsonStorage(STORAGE_KEYS.LOYVERSE_COPIED, state.loyverseCopied);
+          render();
+          return;
         }
         const orig = btn.textContent;
         btn.textContent = "Copied!";
@@ -504,6 +531,7 @@
         searchQuery: "",
         menu: MENU_ITEMS.map((i) => ({ ...i })),
         flavorAvailability: loadInitialFlavors(),
+        loyverseCopied: readJsonStorage(STORAGE_KEYS.LOYVERSE_COPIED, {}),
         cart: [],
         flavorModalItem: null,
         pickedFlavors: [],
@@ -515,6 +543,7 @@
           deliveryLocation: "Maasin",
           deliveryAddress: "",
           paymentMethod: "cash",
+          cashTenderAmount: "",
           paymentReference: "",
           notes: "",
           proofFile: null,
@@ -623,12 +652,8 @@
 
       async function trackOrderLookup(rawInput, localOrders = []) {
         const cleaned = String(rawInput || "").replace(/^#/, "").trim();
-        if (!cleaned) {
-          return { ok: false, message: "Enter a tracking token, THC code, or order number." };
-        }
-        if (!supabaseClient) {
-          return { ok: false, message: "Tracking service is not connected yet." };
-        }
+        if (!cleaned) return { ok: false, message: "Enter a tracking token, THC code, or order number." };
+        if (!supabaseClient) return { ok: false, message: "Tracking service is not connected yet." };
 
         const localMatch = (localOrders || []).find(
           (o) =>
@@ -645,34 +670,25 @@
           if (!error) {
             const order = normalizeTrackedOrderRow(data);
             if (order) return { ok: true, order };
-          } else {
-            rpcError = error;
-          }
-        } catch (err) {
-          rpcError = err;
-        }
+          } else rpcError = error;
+        } catch (err) { rpcError = err; }
 
         try {
           const { data, error } = await supabaseClient.rpc("customer_order_tracking", { p_tracking_token: queryValue });
           if (!error) {
             const order = normalizeTrackedOrderRow(data);
             if (order) return { ok: true, order };
-          } else if (!rpcError) {
-            rpcError = error;
-          }
-        } catch (err) {
-          if (!rpcError) rpcError = err;
-        }
+          } else if (!rpcError) rpcError = error;
+        } catch (err) { if (!rpcError) rpcError = err; }
 
         if (rpcError && !/not found|does not exist/i.test(String(rpcError.message || ""))) {
           return { ok: false, message: `Tracking service error: ${rpcError.message}` };
         }
         return {
           ok: false,
-          message:
-            cleaned.length === 32
-              ? "Token looks truncated—use the full tracking link, THC code, or order #."
-              : "No order matched that tracking token or order number."
+          message: cleaned.length === 32
+            ? "Token looks truncated—use the full tracking link, THC code, or order #."
+            : "No order matched that tracking token or order number."
         };
       }
 
@@ -682,9 +698,7 @@
           state.liveMode = true;
           const { data: sessData } = await supabaseClient.auth.getSession();
           state.staffSession = sessData?.session || null;
-          if (state.staffSession && state.entryPortal !== "customer") {
-            await verifyStaffRole();
-          }
+          if (state.staffSession && state.entryPortal !== "customer") await verifyStaffRole();
           await Promise.allSettled([
             loadStoreStatus(),
             syncPublicMenuCatalog(),
@@ -703,11 +717,7 @@
         if (!supabaseClient) return;
         try {
           const { data, error } = await supabaseClient.rpc("public_menu_catalog");
-          if (error) {
-            console.warn("public_menu_catalog error:", error.message);
-            return;
-          }
-          if (!Array.isArray(data) || data.length === 0) return;
+          if (error || !Array.isArray(data) || data.length === 0) return;
           const dbItems = data.map((row) => ({
             sku: row.sku,
             name: row.name,
@@ -724,9 +734,7 @@
           const extras = state.menu.filter((m) => !dbSkus.has(m.sku));
           state.menu = [...dbItems, ...extras];
           render();
-        } catch (e) {
-          console.warn("syncPublicMenuCatalog failed:", e);
-        }
+        } catch (_e) {}
       }
 
       function loadItemIntoManagerForm(sku) {
@@ -735,44 +743,23 @@
         clearMenuDraftPreview();
         state.editingSku = item.sku;
         state.menuDraft = {
-          sku: item.sku,
-          name: item.name || "",
-          category: item.category || "Burger w/ Fries",
-          isNewCategory: false,
-          newCategoryName: "",
-          price: String(item.price ?? ""),
-          desc: item.desc || "",
-          imageUrl: item.image_url || "icon-192.png",
-          previewUrl: "",
-          requiresFlavor: Boolean(item.requires_flavor),
-          flavorCount: Number(item.flavor_count) || 0,
-          photoFile: null,
-          saving: false,
-          error: ""
+          sku: item.sku, name: item.name || "", category: item.category || "Burger w/ Fries",
+          isNewCategory: false, newCategoryName: "", price: String(item.price ?? ""),
+          desc: item.desc || "", imageUrl: item.image_url || "icon-192.png", previewUrl: "",
+          requiresFlavor: Boolean(item.requires_flavor), flavorCount: Number(item.flavor_count) || 0,
+          photoFile: null, saving: false, error: ""
         };
         render();
-        const formEl = document.getElementById("form-manager-menu");
-        if (formEl) formEl.scrollIntoView({ behavior: "smooth", block: "start" });
+        document.getElementById("form-manager-menu")?.scrollIntoView({ behavior: "smooth", block: "start" });
       }
 
       function resetManagerForm() {
         clearMenuDraftPreview();
         state.editingSku = null;
         state.menuDraft = {
-          sku: "",
-          name: "",
-          category: "Burger w/ Fries",
-          isNewCategory: false,
-          newCategoryName: "",
-          price: "",
-          desc: "",
-          imageUrl: "icon-192.png",
-          previewUrl: "",
-          requiresFlavor: false,
-          flavorCount: 0,
-          photoFile: null,
-          saving: false,
-          error: ""
+          sku: "", name: "", category: "Burger w/ Fries", isNewCategory: false, newCategoryName: "",
+          price: "", desc: "", imageUrl: "icon-192.png", previewUrl: "",
+          requiresFlavor: false, flavorCount: 0, photoFile: null, saving: false, error: ""
         };
         render();
       }
@@ -781,68 +768,37 @@
         e.preventDefault();
         const d = state.menuDraft;
         d.error = "";
-        const rawSku = state.editingSku || d.sku;
-        const cleanSku = String(rawSku || "").trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, "-");
-        const finalCategory = d.isNewCategory
-          ? String(d.newCategoryName || "").trim()
-          : String(d.category || "").trim();
-
-        if (!cleanSku || !d.name.trim()) {
-          d.error = "SKU and item name are required.";
-          render();
-          return;
-        }
-        if (!finalCategory) {
-          d.error = "Please enter a name for the new category.";
-          render();
-          return;
-        }
-
+        const cleanSku = String(state.editingSku || d.sku || "").trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, "-");
+        const finalCategory = d.isNewCategory ? String(d.newCategoryName || "").trim() : String(d.category || "").trim();
+        if (!cleanSku || !d.name.trim()) { d.error = "SKU and item name are required."; render(); return; }
+        if (!finalCategory) { d.error = "Please enter a name for the new category."; render(); return; }
         const fileToUpload = d.photoFile;
         d.saving = true;
         render();
-
         try {
           let imageUrl = (d.imageUrl || "icon-192.png").trim();
           if (imageUrl.startsWith("blob:")) {
-            const currentItem = state.menu.find((m) => m.sku === cleanSku);
-            imageUrl = (currentItem?.image_url || "icon-192.png").trim();
+            imageUrl = (state.menu.find((m) => m.sku === cleanSku)?.image_url || "icon-192.png").trim();
           }
-
           if (fileToUpload) {
             const compressed = await compressMenuPhoto(fileToUpload, 900, 0.78);
             const objectPath = `${cleanSku}/current.jpg`;
-            const { error: upErr } = await supabaseClient.storage
-              .from("menu-photos")
+            const { error: upErr } = await supabaseClient.storage.from("menu-photos")
               .upload(objectPath, compressed, { contentType: "image/jpeg", upsert: true });
             if (upErr) throw new Error("Photo upload failed: " + upErr.message);
             const { data: pub } = supabaseClient.storage.from("menu-photos").getPublicUrl(objectPath);
             imageUrl = pub?.publicUrl ? `${pub.publicUrl}?v=${Date.now()}` : imageUrl;
           }
-
           const { error } = await supabaseClient.rpc("upsert_menu_item", {
-            p_sku: cleanSku,
-            p_name: d.name.trim(),
-            p_category: finalCategory,
-            p_price: Number(d.price),
-            p_image_url: imageUrl,
-            p_description: d.desc.trim(),
-            p_requires_flavor: Boolean(d.requiresFlavor),
-            p_flavor_count: d.requiresFlavor ? Math.max(1, Number(d.flavorCount) || 1) : 0,
-            p_available: true,
-            p_sort_order: 100
+            p_sku: cleanSku, p_name: d.name.trim(), p_category: finalCategory, p_price: Number(d.price),
+            p_image_url: imageUrl, p_description: d.desc.trim(), p_requires_flavor: Boolean(d.requiresFlavor),
+            p_flavor_count: d.requiresFlavor ? Math.max(1, Number(d.flavorCount) || 1) : 0, p_available: true, p_sort_order: 100
           });
           if (error) throw error;
-
           clearMenuDraftPreview();
           await syncPublicMenuCatalog();
           const wasEditing = Boolean(state.editingSku);
-          state.editingSku = null;
-          state.menuDraft = {
-            sku: "", name: "", category: finalCategory, isNewCategory: false, newCategoryName: "",
-            price: "", desc: "", imageUrl: "icon-192.png", previewUrl: "",
-            requiresFlavor: false, flavorCount: 0, photoFile: null, saving: false, error: ""
-          };
+          resetManagerForm();
           setToast(wasEditing ? `Updated ${cleanSku} (${finalCategory}).` : `Saved ${cleanSku} in "${finalCategory}".`);
         } catch (err) {
           d.error = err?.message || "Could not save menu item.";
@@ -854,11 +810,7 @@
       async function loadStoreStatus() {
         if (!supabaseClient) return;
         try {
-          const { data, error } = await supabaseClient
-            .from("store_status")
-            .select("is_open, closed_message, schedule_note")
-            .eq("id", 1)
-            .single();
+          const { data, error } = await supabaseClient.from("store_status").select("is_open, closed_message, schedule_note").eq("id", 1).single();
           if (!error && data) {
             state.storeOpen = data.is_open !== false;
             if (data.closed_message) state.closedMessage = data.closed_message;
@@ -872,15 +824,9 @@
         try {
           const { data, error } = await supabaseClient.rpc("public_product_availability");
           if (error || !Array.isArray(data)) return;
-          const availMap = {};
-          data.forEach((row) => {
-            if (row && row.sku) availMap[row.sku] = { available: row.available !== false, stock_qty: row.stock_qty ?? null };
-          });
-          state.menu = state.menu.map((item) =>
-            Object.prototype.hasOwnProperty.call(availMap, item.sku)
-              ? { ...item, ...availMap[item.sku] }
-              : item
-          );
+          const map = {};
+          data.forEach((r) => { if (r?.sku) map[r.sku] = { available: r.available !== false, stock_qty: r.stock_qty ?? null }; });
+          state.menu = state.menu.map((item) => Object.prototype.hasOwnProperty.call(map, item.sku) ? { ...item, ...map[item.sku] } : item);
         } catch (_e) {}
       }
 
@@ -890,9 +836,9 @@
           const { data, error } = await supabaseClient.rpc("public_flavor_availability");
           if (error || !Array.isArray(data)) return;
           const next = { ...state.flavorAvailability };
-          data.forEach((row) => {
-            const name = row?.flavor || row?.name;
-            if (name && Object.prototype.hasOwnProperty.call(next, name)) next[name] = row.available !== false;
+          data.forEach((r) => {
+            const name = r?.flavor || r?.name;
+            if (name && Object.prototype.hasOwnProperty.call(next, name)) next[name] = r.available !== false;
           });
           state.flavorAvailability = next;
           writeJsonStorage(STORAGE_KEYS.FLAVORS, next);
@@ -902,15 +848,11 @@
       async function loadPublicPaymentMethods() {
         if (!supabaseClient) return;
         try {
-          const { data, error } = await supabaseClient
-            .from("payment_methods")
-            .select("method, label, available, account_name, account_hint, qr_url, instructions");
+          const { data, error } = await supabaseClient.from("payment_methods").select("method, label, available, account_name, account_hint, qr_url, instructions");
           if (!error && Array.isArray(data)) {
-            data.forEach((row) => {
-              const key = String(row.method || "").toLowerCase();
-              if (key && state.paymentMethods[key]) {
-                state.paymentMethods[key] = { ...state.paymentMethods[key], ...row, available: row.available !== false };
-              }
+            data.forEach((r) => {
+              const key = String(r.method || "").toLowerCase();
+              if (key && state.paymentMethods[key]) state.paymentMethods[key] = { ...state.paymentMethods[key], ...r, available: r.available !== false };
             });
           }
         } catch (_e) {}
@@ -918,17 +860,8 @@
 
       async function staffToggleStoreOpen(nextOpen) {
         if (supabaseClient && state.liveMode) {
-          try {
-            const { error } = await supabaseClient.rpc("staff_set_store_open", {
-              p_is_open: nextOpen,
-              p_closed_message: state.closedMessage,
-              p_schedule_note: state.scheduleNote
-            });
-            if (error) throw error;
-          } catch (err) {
-            setToast("Could not update store status: " + err.message);
-            return;
-          }
+          const { error } = await supabaseClient.rpc("staff_set_store_open", { p_is_open: nextOpen, p_closed_message: state.closedMessage, p_schedule_note: state.scheduleNote });
+          if (error) { setToast("Could not update store status: " + error.message); return; }
         }
         state.storeOpen = nextOpen;
         setToast(nextOpen ? "Store is now OPEN." : "Store is now CLOSED.");
@@ -938,16 +871,8 @@
         const key = String(method || "").toLowerCase();
         if (!state.paymentMethods[key]) return;
         if (supabaseClient && state.liveMode) {
-          try {
-            const { error } = await supabaseClient.rpc("staff_set_payment_method_availability", {
-              p_method: key,
-              p_available: nextAvail
-            });
-            if (error) throw error;
-          } catch (err) {
-            setToast("Could not update payment method: " + err.message);
-            return;
-          }
+          const { error } = await supabaseClient.rpc("staff_set_payment_method_availability", { p_method: key, p_available: nextAvail });
+          if (error) { setToast("Could not update payment method: " + error.message); return; }
         }
         state.paymentMethods[key].available = nextAvail;
         setToast(paymentLabel(key) + " is now " + (nextAvail ? "Available" : "Unavailable") + ".");
@@ -956,9 +881,7 @@
       async function staffToggleFlavor(flavor, nextAvail) {
         if (!Object.prototype.hasOwnProperty.call(state.flavorAvailability, flavor)) return;
         if (supabaseClient && state.liveMode) {
-          try {
-            await supabaseClient.rpc("staff_set_flavor_availability", { p_flavor: flavor, p_available: nextAvail });
-          } catch (_e) {}
+          try { await supabaseClient.rpc("staff_set_flavor_availability", { p_flavor: flavor, p_available: nextAvail }); } catch (_e) {}
         }
         state.flavorAvailability = { ...state.flavorAvailability, [flavor]: nextAvail };
         writeJsonStorage(STORAGE_KEYS.FLAVORS, state.flavorAvailability);
@@ -967,16 +890,8 @@
 
       async function staffToggleStock(sku, nextAvail) {
         if (supabaseClient && state.liveMode) {
-          try {
-            const { error } = await supabaseClient.rpc("staff_update_product_availability", {
-              p_sku: sku,
-              p_available: nextAvail
-            });
-            if (error) throw error;
-          } catch (err) {
-            setToast("Could not update stock: " + err.message);
-            return;
-          }
+          const { error } = await supabaseClient.rpc("staff_update_product_availability", { p_sku: sku, p_available: nextAvail });
+          if (error) { setToast("Could not update stock: " + error.message); return; }
         }
         state.menu = state.menu.map((m) => (m.sku === sku ? { ...m, available: nextAvail } : m));
         setToast("Updated stock for " + sku);
@@ -985,18 +900,13 @@
       function subscribeStaffOrdersRealtime() {
         if (!supabaseClient || !state.liveMode) return;
         if (!staffRealtimeChannel) {
-          staffRealtimeChannel = supabaseClient
-            .channel("staff-orders-live")
-            .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, () => {
-              loadStaffOrders(true);
-            })
+          staffRealtimeChannel = supabaseClient.channel("staff-orders-live")
+            .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, () => loadStaffOrders(true))
             .subscribe();
         }
         if (!staffPollTimer) {
           staffPollTimer = setInterval(() => {
-            if (document.visibilityState === "visible" && state.staffSession && state.entryPortal !== "customer") {
-              loadStaffOrders(true);
-            }
+            if (document.visibilityState === "visible" && state.staffSession && state.entryPortal !== "customer") loadStaffOrders(true);
           }, 10000);
         }
       }
@@ -1031,9 +941,8 @@
             supabaseClient.rpc("staff_workflow_orders", { p_include_history: true })
           ]);
           if (!activeRes.error && !histRes.error && Array.isArray(activeRes.data) && Array.isArray(histRes.data)) {
-            const combined = [...activeRes.data, ...histRes.data];
             const seen = new Set();
-            state.staffOrders = combined.filter((o) => {
+            state.staffOrders = [...activeRes.data, ...histRes.data].filter((o) => {
               const key = String(o.order_number || o.id);
               if (seen.has(key)) return false;
               seen.add(key);
@@ -1052,8 +961,7 @@
           if (state.entryPortal === "rider" && riderWatchId === null) {
             const onWayOrder = state.staffOrders.find(
               (o) => String(o.order_type || "").toLowerCase() === "delivery" && !isHistoryStatus(o.status) &&
-                (["on_the_way", "on the way"].includes(String(o.rider_status || "").toLowerCase()) ||
-                  String(o.status || "").toLowerCase() === "out_for_delivery")
+                (["on_the_way", "on the way"].includes(String(o.rider_status || "").toLowerCase()) || String(o.status || "").toLowerCase() === "out_for_delivery")
             );
             if (onWayOrder) startRiderGpsTracking(onWayOrder.order_number);
           }
@@ -1066,33 +974,20 @@
       }
 
       async function requestScreenWakeLock() {
-        try {
-          if ("wakeLock" in navigator && !riderWakeLock) riderWakeLock = await navigator.wakeLock.request("screen");
-        } catch (_e) {}
+        try { if ("wakeLock" in navigator && !riderWakeLock) riderWakeLock = await navigator.wakeLock.request("screen"); } catch (_e) {}
       }
 
       function stopRiderGpsTracking() {
-        if (riderWatchId !== null && "geolocation" in navigator) {
-          navigator.geolocation.clearWatch(riderWatchId);
-          riderWatchId = null;
-        }
-        if (riderWakeLock) {
-          try { riderWakeLock.release(); } catch (_e) {}
-          riderWakeLock = null;
-        }
+        if (riderWatchId !== null && "geolocation" in navigator) { navigator.geolocation.clearWatch(riderWatchId); riderWatchId = null; }
+        if (riderWakeLock) { try { riderWakeLock.release(); } catch (_e) {} riderWakeLock = null; }
         state.activeRiderOrderNumber = null;
         state.riderGpsStatus = "GPS stopped";
       }
 
       function getFreshGeoPosition() {
         return new Promise((resolve, reject) => {
-          if (!("geolocation" in navigator)) {
-            reject(new Error("Geolocation not supported"));
-            return;
-          }
-          navigator.geolocation.getCurrentPosition(resolve, reject, {
-            enableHighAccuracy: true, maximumAge: 0, timeout: 15000
-          });
+          if (!("geolocation" in navigator)) { reject(new Error("Geolocation not supported")); return; }
+          navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
         });
       }
 
@@ -1102,7 +997,6 @@
         if (typeof accuracy === "number" && Number.isFinite(accuracy)) state.riderLastAccuracy = Math.round(accuracy);
         const accSuffix = state.riderLastAccuracy ? ` (±${state.riderLastAccuracy}m${state.riderLastAccuracy > 200 ? " • move outdoors" : ""})` : "";
         state.riderGpsStatus = `Live GPS (${lat.toFixed(5)}, ${lng.toFixed(5)})${accSuffix}`;
-
         if (orderNumber) {
           state.staffOrders = state.staffOrders.map((o) =>
             String(o.order_number) === String(orderNumber)
@@ -1112,23 +1006,14 @@
         }
         if (supabaseClient && state.liveMode && orderNumber) {
           try {
-            await supabaseClient.rpc("rider_update_delivery", {
-              p_order_number: String(orderNumber),
-              p_rider_status: riderStatus || null,
-              p_lat: lat,
-              p_lng: lng
-            });
+            await supabaseClient.rpc("rider_update_delivery", { p_order_number: String(orderNumber), p_rider_status: riderStatus || null, p_lat: lat, p_lng: lng });
           } catch (_e) {}
         }
         if (state.entryPortal === "rider" || state.entryPortal === "manager") render();
       }
 
       function refreshRiderPositionNow(pushToActiveOrder = true) {
-        if (!("geolocation" in navigator)) {
-          state.riderGpsStatus = "Geolocation not supported";
-          render();
-          return;
-        }
+        if (!("geolocation" in navigator)) { state.riderGpsStatus = "Geolocation not supported"; render(); return; }
         state.riderGpsStatus = "Refreshing GPS fix...";
         render();
         getFreshGeoPosition()
@@ -1138,30 +1023,19 @@
               : null;
             await pushRiderLocation(targetOrder, pos.coords.latitude, pos.coords.longitude, null, pos.coords.accuracy);
           })
-          .catch((err) => {
-            state.riderGpsStatus = `GPS error: ${err.message}`;
-            render();
-          });
+          .catch((err) => { state.riderGpsStatus = `GPS error: ${err.message}`; render(); });
       }
 
       function startRiderGpsTracking(orderNumber) {
         state.activeRiderOrderNumber = String(orderNumber);
         requestScreenWakeLock();
-        if (!("geolocation" in navigator)) {
-          state.riderGpsStatus = "Geolocation not supported";
-          render();
-          return;
-        }
+        if (!("geolocation" in navigator)) { state.riderGpsStatus = "Geolocation not supported"; render(); return; }
         if (riderWatchId !== null) navigator.geolocation.clearWatch(riderWatchId);
         state.riderGpsStatus = "Acquiring live GPS...";
         render();
         getFreshGeoPosition()
-          .then(async (pos) => {
-            riderLastPushAt = Date.now();
-            await pushRiderLocation(orderNumber, pos.coords.latitude, pos.coords.longitude, null, pos.coords.accuracy);
-          })
+          .then(async (pos) => { riderLastPushAt = Date.now(); await pushRiderLocation(orderNumber, pos.coords.latitude, pos.coords.longitude, null, pos.coords.accuracy); })
           .catch(() => {});
-
         riderWatchId = navigator.geolocation.watchPosition(
           async (pos) => {
             const now = Date.now();
@@ -1169,10 +1043,7 @@
             riderLastPushAt = now;
             await pushRiderLocation(orderNumber, pos.coords.latitude, pos.coords.longitude, null, pos.coords.accuracy);
           },
-          (err) => {
-            state.riderGpsStatus = `GPS warning: ${err.message}`;
-            if (state.entryPortal === "rider") render();
-          },
+          (err) => { state.riderGpsStatus = `GPS warning: ${err.message}`; if (state.entryPortal === "rider") render(); },
           { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
         );
       }
@@ -1185,23 +1056,18 @@
           freshCoords = [pos.coords.latitude, pos.coords.longitude];
           state.riderLastCoords = freshCoords;
         } catch (_e) {}
-
         if (nextRiderStatus === "on_the_way") startRiderGpsTracking(ordNum);
         if (nextRiderStatus === "done") stopRiderGpsTracking();
-
         if (supabaseClient && state.liveMode) {
           try {
             const { error } = await supabaseClient.rpc("rider_update_delivery", {
-              p_order_number: ordNum,
-              p_rider_status: nextRiderStatus,
+              p_order_number: ordNum, p_rider_status: nextRiderStatus,
               ...(freshCoords && nextRiderStatus !== "done" ? { p_lat: freshCoords[0], p_lng: freshCoords[1] } : {})
             });
             if (error) throw error;
             await loadStaffOrders();
             setToast(`Order #${ordNum} updated to ${nextRiderStatus.replace("_", " ").toUpperCase()}.`);
-          } catch (err) {
-            setToast("Action failed: " + err.message);
-          }
+          } catch (err) { setToast("Action failed: " + err.message); }
         }
       }
 
@@ -1224,9 +1090,7 @@
             if (changed) {
               if (row.rider_status && row.rider_status !== prev.rider_status) playCustomerNotificationChime();
               render();
-            } else {
-              mountOrUpdateCustomerMap();
-            }
+            } else mountOrUpdateCustomerMap();
           }
         } catch (_e) {}
       }
@@ -1234,18 +1098,12 @@
       function subscribeCustomerOrderRealtime(orderNumber, tokenOrNumber) {
         const lookupKey = String(tokenOrNumber || orderNumber || "").trim();
         if (!lookupKey) return;
-        if (trackingChannel && supabaseClient) {
-          try { supabaseClient.removeChannel(trackingChannel); } catch (_e) {}
-          trackingChannel = null;
-        }
+        if (trackingChannel && supabaseClient) { try { supabaseClient.removeChannel(trackingChannel); } catch (_e) {} trackingChannel = null; }
         if (trackingPollTimer) clearInterval(trackingPollTimer);
         if (supabaseClient && state.liveMode && orderNumber) {
           try {
-            trackingChannel = supabaseClient
-              .channel("order-track-" + orderNumber + "-" + Date.now())
-              .on("postgres_changes", { event: "UPDATE", schema: "public", table: "orders", filter: "order_number=eq." + orderNumber }, () => {
-                pollTrackedOrderNow(lookupKey);
-              })
+            trackingChannel = supabaseClient.channel("order-track-" + orderNumber + "-" + Date.now())
+              .on("postgres_changes", { event: "UPDATE", schema: "public", table: "orders", filter: "order_number=eq." + orderNumber }, () => pollTrackedOrderNow(lookupKey))
               .subscribe();
           } catch (_e) {}
         }
@@ -1255,10 +1113,7 @@
       function mountOrUpdateCustomerMap() {
         const mapEl = document.getElementById("customer-rider-map");
         const ord = state.trackedOrderDetail;
-        if (!mapEl || !ord || String(ord.order_type || "").toLowerCase() !== "delivery" || typeof L === "undefined") {
-          destroyCustomerMap();
-          return;
-        }
+        if (!mapEl || !ord || String(ord.order_type || "").toLowerCase() !== "delivery" || typeof L === "undefined") { destroyCustomerMap(); return; }
         const lat = hasValidCoords(ord.rider_lat, ord.rider_lng) ? Number(ord.rider_lat) : DEFAULT_MAP_CENTER[0];
         const lng = hasValidCoords(ord.rider_lat, ord.rider_lng) ? Number(ord.rider_lng) : DEFAULT_MAP_CENTER[1];
         const coords = [lat, lng];
@@ -1290,9 +1145,7 @@
           destroyInspectorMap();
           inspectorMapInstance = L.map(mapEl).setView(focusCoords, 15);
           L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(inspectorMapInstance);
-        } else {
-          inspectorMapInstance.panTo(focusCoords, { animate: true });
-        }
+        } else inspectorMapInstance.panTo(focusCoords, { animate: true });
         inspectorMarkers.forEach((m) => { try { inspectorMapInstance.removeLayer(m); } catch (_e) {} });
         inspectorMarkers = [];
         activeDeliveries.forEach((ord) => {
@@ -1339,11 +1192,25 @@
         return loc ? loc.fee : 0;
       }
 
+      function buildOrderNotesWithCashTender(form, subtotal, estFee) {
+        const cleanNotes = String(form.notes || "").trim();
+        if (String(form.paymentMethod || "").toLowerCase() !== "cash") return cleanNotes || null;
+        const tender = Number(form.cashTenderAmount);
+        if (!Number.isFinite(tender) || tender <= 0) return cleanNotes || null;
+        const estimatedTotal = subtotal + estFee;
+        const change = Math.max(0, tender - estimatedTotal);
+        const tag = `[CASH TENDER: ${formatPeso(tender)} | EST. CHANGE: ${formatPeso(change)}]`;
+        return cleanNotes ? `${tag} ${cleanNotes}` : tag;
+      }
+
       async function handleCustomerCheckoutSubmit(e) {
         e.preventDefault();
         state.checkoutError = "";
         const form = state.checkoutForm;
         const subtotal = getCartSubtotal();
+        const estFee = getEstimatedDeliveryFee();
+        const estimatedTotal = subtotal + estFee;
+
         if (state.renovationMode) { state.checkoutError = state.renovationNote; render(); return; }
         if (!state.storeOpen) { state.checkoutError = state.closedMessage; render(); return; }
         if (state.cart.length === 0) { state.checkoutError = "Your cart is empty."; render(); return; }
@@ -1351,6 +1218,14 @@
         if (form.phone.trim().length < 7) { state.checkoutError = "Please enter a valid contact number."; render(); return; }
         if (form.orderType === "delivery" && form.deliveryAddress.trim().length < 6) {
           state.checkoutError = "Please enter your delivery address."; render(); return;
+        }
+        if (form.paymentMethod === "cash" && String(form.cashTenderAmount || "").trim() !== "") {
+          const tender = Number(form.cashTenderAmount);
+          if (!Number.isFinite(tender) || tender < estimatedTotal) {
+            state.checkoutError = `Cash amount must be at least ${formatPeso(estimatedTotal)} (or leave blank for exact cash).`;
+            render();
+            return;
+          }
         }
         if (isElectronicMethod(form.paymentMethod) && (!form.proofFile || !form.paymentReference.trim())) {
           state.checkoutError = "Please upload your payment screenshot and enter the reference number."; render(); return;
@@ -1365,6 +1240,7 @@
         try {
           const payloadItems = state.cart.map((c) => ({ sku: c.sku, quantity: c.quantity, flavor: c.flavor || "" }));
           const selectedMethod = form.paymentMethod;
+          const combinedNotes = buildOrderNotesWithCashTender(form, subtotal, estFee);
           const rpcParams = {
             p_customer_name: form.customerName.trim(),
             p_phone: form.phone.trim(),
@@ -1373,7 +1249,7 @@
             p_items: payloadItems,
             p_delivery_address: form.orderType === "delivery" ? form.deliveryAddress.trim() : null,
             p_delivery_location: form.orderType === "delivery" ? form.deliveryLocation : null,
-            p_notes: form.notes.trim() || null,
+            p_notes: combinedNotes,
             p_payment_reference: isElectronicMethod(selectedMethod) ? form.paymentReference.trim() : null
           };
 
@@ -1395,23 +1271,15 @@
             uploadedProofPath = objectPath;
             const { data: pubData } = supabaseClient.storage.from("payment-proofs").getPublicUrl(objectPath);
             uploadedProofUrl = pubData?.publicUrl || "";
-            await supabaseClient.rpc("customer_attach_payment_proof", {
-              p_tracking_token: trackingToken || orderNumber,
-              p_object_path: objectPath
-            });
+            await supabaseClient.rpc("customer_attach_payment_proof", { p_tracking_token: trackingToken || orderNumber, p_object_path: objectPath });
           }
 
           const receipt = {
-            order_number: orderNumber,
-            tracking_code: trackingCode,
-            tracking_token: trackingToken,
-            created_at: new Date().toISOString(),
-            order_type: form.orderType,
-            payment_method: selectedMethod,
-            payment_proof_path: uploadedProofPath,
-            payment_proof_url: uploadedProofUrl,
-            food_subtotal: row?.food_subtotal ?? subtotal,
-            delivery_fee_estimate: row?.delivery_fee ?? getEstimatedDeliveryFee(),
+            order_number: orderNumber, tracking_code: trackingCode, tracking_token: trackingToken,
+            created_at: new Date().toISOString(), order_type: form.orderType, payment_method: selectedMethod,
+            payment_proof_path: uploadedProofPath, payment_proof_url: uploadedProofUrl,
+            food_subtotal: row?.food_subtotal ?? subtotal, delivery_fee_estimate: row?.delivery_fee ?? estFee,
+            notes: combinedNotes || "",
             summary: state.cart.map((c) => `${c.quantity}x ${c.name}${c.flavor ? ` [${c.flavor}]` : ""}`).join(", ")
           };
 
@@ -1422,6 +1290,7 @@
           state.cart = [];
           state.checkoutOpen = false;
           state.checkoutForm.paymentReference = "";
+          state.checkoutForm.cashTenderAmount = "";
           state.checkoutForm.notes = "";
           clearProofPreview();
           state.customerTab = "orders";
@@ -1438,31 +1307,21 @@
 
       async function fetchCustomerTracking(tokenOrNumber) {
         const query = String(tokenOrNumber ?? state.lookupTokenInput ?? "").trim();
-        if (!query) {
-          state.trackingMessage = "Enter a tracking token, THC code, or order number.";
-          render();
-          return;
-        }
+        if (!query) { state.trackingMessage = "Enter a tracking token, THC code, or order number."; render(); return; }
         state.lookupTokenInput = query;
         state.trackingLoading = true;
         state.trackingMessage = "";
         render();
         try {
           const res = await trackOrderLookup(query, state.customerOrders);
-          if (!res.ok || !res.order) {
-            state.trackingMessage = res.message || "No order matched that tracking token or order number.";
-          } else {
-            const row = res.order;
-            state.trackedOrderDetail = row;
-            if (row.tracking_token) state.lookupTokenInput = row.tracking_token;
-            if (row.order_number) subscribeCustomerOrderRealtime(row.order_number, row.tracking_token || query);
+          if (!res.ok || !res.order) state.trackingMessage = res.message || "No order matched that tracking token or order number.";
+          else {
+            state.trackedOrderDetail = res.order;
+            if (res.order.tracking_token) state.lookupTokenInput = res.order.tracking_token;
+            if (res.order.order_number) subscribeCustomerOrderRealtime(res.order.order_number, res.order.tracking_token || query);
           }
-        } catch (err) {
-          state.trackingMessage = err?.message || "Could not look up order.";
-        } finally {
-          state.trackingLoading = false;
-          render();
-        }
+        } catch (err) { state.trackingMessage = err?.message || "Could not look up order."; }
+        finally { state.trackingLoading = false; render(); }
       }
 
       async function staffLogin(e) {
@@ -1471,20 +1330,13 @@
         state.staffLoading = true;
         render();
         try {
-          const { data, error } = await supabaseClient.auth.signInWithPassword({
-            email: state.staffEmail.trim(),
-            password: state.staffPassword
-          });
+          const { data, error } = await supabaseClient.auth.signInWithPassword({ email: state.staffEmail.trim(), password: state.staffPassword });
           if (error) throw error;
           state.staffSession = data.session;
           state.staffPassword = "";
           await verifyStaffRole();
-        } catch (err) {
-          state.staffAuthError = err?.message || "Login failed.";
-        } finally {
-          state.staffLoading = false;
-          render();
-        }
+        } catch (err) { state.staffAuthError = err?.message || "Login failed."; }
+        finally { state.staffLoading = false; render(); }
       }
 
       async function staffLogout() {
@@ -1514,11 +1366,18 @@
             p_items_available: accept
           });
           if (error) throw error;
+          if (!accept) {
+            try {
+              await supabaseClient.rpc("staff_set_order_status", {
+                p_order_number: String(order.order_number),
+                p_status: "Cancelled",
+                p_cash_collected: false
+              });
+            } catch (_e) {}
+          }
           await loadStaffOrders();
-          setToast(accept ? `Order #${order.order_number} confirmed (Fee: ₱${parsedFee}).` : "Order rejected.");
-        } catch (err) {
-          setToast("Action failed: " + err.message);
-        }
+          setToast(accept ? `Order #${order.order_number} confirmed (Fee: ₱${parsedFee}).` : `Order #${order.order_number} rejected.`);
+        } catch (err) { setToast("Action failed: " + err.message); }
       }
 
       async function staffMarkPaid(order) {
@@ -1527,9 +1386,7 @@
           if (error) throw error;
           await loadStaffOrders();
           setToast(`Order #${order.order_number} marked PAID.`);
-        } catch (err) {
-          setToast("Could not mark paid: " + err.message);
-        }
+        } catch (err) { setToast("Could not mark paid: " + err.message); }
       }
 
       async function staffAdvanceStatus(order, nextStatus) {
@@ -1549,9 +1406,7 @@
           setToast(nextStatus === "ready" && String(order.order_type || "").toLowerCase() === "delivery"
             ? "Sent to Rider Portal!"
             : `Order updated to ${nextStatus}.`);
-        } catch (err) {
-          setToast("Status update failed: " + err.message);
-        }
+        } catch (err) { setToast("Status update failed: " + err.message); }
       }
 
       function render() {
@@ -1575,25 +1430,10 @@
           const st = String(o.status || "").toLowerCase();
           const rs = String(o.rider_status || "").toLowerCase();
           return isDeliv && !isHistoryStatus(o.status) &&
-            (["ready", "out_for_delivery", "on the way", "rider assigned"].includes(st) ||
-              ["received", "on_the_way", "on the way"].includes(rs));
+            (["ready", "out_for_delivery", "on the way", "rider assigned"].includes(st) || ["received", "on_the_way", "on the way"].includes(rs));
         });
 
-        const historyStaffOrders = state.staffOrders.filter((o) => {
-          if (!isHistoryStatus(o.status)) return false;
-          if (state.historyStatusFilter !== "all") {
-            const norm = String(o.status).toLowerCase();
-            if (state.historyStatusFilter === "completed" && !["completed", "delivered"].includes(norm)) return false;
-            if (state.historyStatusFilter === "cancelled" && !["cancelled", "canceled"].includes(norm)) return false;
-          }
-          if (state.historyPaymentFilter !== "all" && String(o.payment_method || "").toLowerCase() !== state.historyPaymentFilter) return false;
-          const hq = state.historySearch.trim().toLowerCase();
-          if (hq) {
-            const hay = [o.order_number, o.customer_name, o.phone, o.payment_reference].filter(Boolean).join(" ").toLowerCase();
-            if (!hay.includes(hq)) return false;
-          }
-          return true;
-        });
+        const historyStaffOrders = state.staffOrders.filter((o) => isHistoryStatus(o.status));
 
         const isCustomerPortal = state.entryPortal === "customer";
         const portalTitleMap = {
@@ -1613,9 +1453,7 @@
                   <div class="text-[11px] uppercase tracking-wider text-amber-800 font-bold">
                     Maasin's OG • THC Burger Project PH • <span class="${state.storeOpen ? "text-emerald-700" : "text-rose-700"}">${state.storeOpen ? "OPEN NOW" : "CLOSED"}</span>
                   </div>
-                  <h1 class="text-lg font-extrabold tracking-tight text-[#1f1914]">
-                    ${escapeHtml(portalTitle)}
-                  </h1>
+                  <h1 class="text-lg font-extrabold tracking-tight text-[#1f1914]">${escapeHtml(portalTitle)}</h1>
                 </div>
               </div>
               ${!isCustomerPortal && state.staffSession ? `
@@ -1627,12 +1465,8 @@
             </div>
             ${isCustomerPortal ? `
               <div class="max-w-3xl mx-auto px-4 pb-2.5 flex gap-2">
-                <button id="tab-cust-menu" class="tap-target flex-1 rounded-xl text-sm font-bold ${state.customerTab === "menu" ? "bg-amber-500 text-[#1f1914] shadow-sm" : "bg-white text-stone-700 border border-amber-900/15"}">
-                  Menu (${state.menu.length})
-                </button>
-                <button id="tab-cust-orders" class="tap-target flex-1 rounded-xl text-sm font-bold ${state.customerTab === "orders" ? "bg-amber-500 text-[#1f1914] shadow-sm" : "bg-white text-stone-700 border border-amber-900/15"}">
-                  Orders / Live Map (${state.customerOrders.length})
-                </button>
+                <button id="tab-cust-menu" class="tap-target flex-1 rounded-xl text-sm font-bold ${state.customerTab === "menu" ? "bg-amber-500 text-[#1f1914] shadow-sm" : "bg-white text-stone-700 border border-amber-900/15"}">Menu (${state.menu.length})</button>
+                <button id="tab-cust-orders" class="tap-target flex-1 rounded-xl text-sm font-bold ${state.customerTab === "orders" ? "bg-amber-500 text-[#1f1914] shadow-sm" : "bg-white text-stone-700 border border-amber-900/15"}">Orders / Live Map (${state.customerOrders.length})</button>
               </div>
             ` : ""}
           </header>
@@ -1656,9 +1490,7 @@
                   <div class="text-xs text-stone-500">${cartCount} item(s) • Food Subtotal</div>
                   <div class="text-lg font-extrabold text-amber-700">${formatPeso(subtotal)}</div>
                 </div>
-                <button id="btn-open-checkout" class="tap-target px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1f1914] font-extrabold text-sm shadow-sm">
-                  Checkout
-                </button>
+                <button id="btn-open-checkout" class="tap-target px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1f1914] font-extrabold text-sm shadow-sm">Checkout</button>
               </div>
             </div>
           ` : ""}
@@ -1679,14 +1511,10 @@
           return `
             <form id="form-staff-login" class="rounded-2xl bg-white border border-amber-900/15 p-5 space-y-4 max-w-md mx-auto shadow-sm">
               <h2 class="text-lg font-extrabold text-[#1f1914]">${titles[state.entryPortal]}</h2>
-              <input id="input-staff-email" type="email" required value="${escapeHtml(state.staffEmail)}" placeholder="Email"
-                class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
-              <input id="input-staff-password" type="password" required value="${escapeHtml(state.staffPassword)}" placeholder="Password"
-                class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
+              <input id="input-staff-email" type="email" required value="${escapeHtml(state.staffEmail)}" placeholder="Email" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
+              <input id="input-staff-password" type="password" required value="${escapeHtml(state.staffPassword)}" placeholder="Password" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
               ${state.staffAuthError ? `<p class="text-xs text-rose-700 font-semibold">${escapeHtml(state.staffAuthError)}</p>` : ""}
-              <button type="submit" ${state.staffLoading ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 text-[#1f1914] font-extrabold text-sm">
-                ${state.staffLoading ? "Signing in..." : "Sign In"}
-              </button>
+              <button type="submit" ${state.staffLoading ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 text-[#1f1914] font-extrabold text-sm">${state.staffLoading ? "Signing in..." : "Sign In"}</button>
             </form>
           `;
         }
@@ -1700,124 +1528,68 @@
         const cats = getAllCategories(false);
         const isEditing = Boolean(state.editingSku);
         const q = (state.managerMenuSearch || "").trim().toLowerCase();
-        const filteredItems = state.menu.filter(
-          (item) =>
-            !q ||
-            item.name.toLowerCase().includes(q) ||
-            item.sku.toLowerCase().includes(q) ||
-            item.category.toLowerCase().includes(q)
-        );
+        const filteredItems = state.menu.filter((item) => !q || item.name.toLowerCase().includes(q) || item.sku.toLowerCase().includes(q) || item.category.toLowerCase().includes(q));
         const activePreviewSrc = d.previewUrl || d.imageUrl || "icon-192.png";
-
         return `
           <div class="space-y-4">
             <div class="grid grid-cols-3 gap-2 text-center">
-              <div class="rounded-2xl bg-white border border-amber-900/15 p-3 shadow-sm">
-                <div class="text-xl font-extrabold text-amber-700">${activeOrders.length}</div>
-                <div class="text-[11px] text-stone-500 font-semibold">Active</div>
-              </div>
-              <div class="rounded-2xl bg-white border border-amber-900/15 p-3 shadow-sm">
-                <div class="text-xl font-extrabold text-sky-700">${riderDeliveries.length}</div>
-                <div class="text-[11px] text-stone-500 font-semibold">On Delivery</div>
-              </div>
-              <div class="rounded-2xl bg-white border border-amber-900/15 p-3 shadow-sm">
-                <div class="text-xl font-extrabold text-emerald-700">${historyOrders.length}</div>
-                <div class="text-[11px] text-stone-500 font-semibold">History</div>
-              </div>
+              <div class="rounded-2xl bg-white border border-amber-900/15 p-3 shadow-sm"><div class="text-xl font-extrabold text-amber-700">${activeOrders.length}</div><div class="text-[11px] text-stone-500 font-semibold">Active</div></div>
+              <div class="rounded-2xl bg-white border border-amber-900/15 p-3 shadow-sm"><div class="text-xl font-extrabold text-sky-700">${riderDeliveries.length}</div><div class="text-[11px] text-stone-500 font-semibold">On Delivery</div></div>
+              <div class="rounded-2xl bg-white border border-amber-900/15 p-3 shadow-sm"><div class="text-xl font-extrabold text-emerald-700">${historyOrders.length}</div><div class="text-[11px] text-stone-500 font-semibold">History</div></div>
             </div>
-
             <form id="form-manager-menu" class="rounded-2xl bg-white border ${isEditing ? "border-sky-400 ring-2 ring-sky-200" : "border-amber-900/15"} p-4 space-y-3 shadow-sm">
               <div class="flex items-center justify-between gap-2">
-                <h2 class="text-sm font-extrabold ${isEditing ? "text-sky-900" : "text-amber-900"} uppercase">
-                  ${isEditing ? `✏️ Editing: ${escapeHtml(state.editingSku)}` : "➕ Add / Edit Menu Item & Photo"}
-                </h2>
-                ${isEditing ? `
-                  <button type="button" id="btn-mgr-cancel-edit" class="px-2.5 py-1 rounded-lg bg-[#f6efe2] text-stone-700 text-[11px] font-bold">
-                    Cancel Edit
-                  </button>
-                ` : ""}
+                <h2 class="text-sm font-extrabold ${isEditing ? "text-sky-900" : "text-amber-900"} uppercase">${isEditing ? `✏️ Editing: ${escapeHtml(state.editingSku)}` : "➕ Add / Edit Menu Item & Photo"}</h2>
+                ${isEditing ? `<button type="button" id="btn-mgr-cancel-edit" class="px-2.5 py-1 rounded-lg bg-[#f6efe2] text-stone-700 text-[11px] font-bold">Cancel Edit</button>` : ""}
               </div>
-
               ${isEditing || d.previewUrl ? `
                 <div class="flex items-center gap-3 rounded-xl bg-[#fbf7f0] border border-amber-900/10 p-2.5">
-                  <img src="${escapeHtml(activePreviewSrc)}" alt="Photo preview"
-                    class="w-12 h-12 rounded-lg object-cover border border-amber-900/15 bg-white shrink-0"
-                    onerror="this.onerror=null;this.src='icon-192.png';" />
+                  <img src="${escapeHtml(activePreviewSrc)}" alt="Photo preview" class="w-12 h-12 rounded-lg object-cover border border-amber-900/15 bg-white shrink-0" onerror="this.onerror=null;this.src='icon-192.png';" />
                   <div class="text-[11px] text-stone-600 leading-tight">
-                    <div class="font-bold text-stone-800">
-                      ${d.previewUrl ? `New photo ready: ${escapeHtml(d.photoFile?.name || "selected file")}` : "Current photo kept automatically"}
-                    </div>
+                    <div class="font-bold text-stone-800">${d.previewUrl ? `New photo ready: ${escapeHtml(d.photoFile?.name || "selected file")}` : "Current photo kept automatically"}</div>
                     <div>${d.previewUrl ? "Tap Update Item & Photo to compress, upload, and save." : "Leave file picker empty if only changing price or name."}</div>
                   </div>
                 </div>
               ` : ""}
-
               <div class="grid grid-cols-2 gap-2">
-                <input id="mgr-sku" type="text" required value="${escapeHtml(d.sku)}" ${isEditing ? "readonly" : ""} placeholder="SKU (e.g. BWF-NEW)"
-                  class="tap-target w-full rounded-xl ${isEditing ? "bg-stone-100 text-stone-500 cursor-not-allowed" : "bg-[#fbf7f0] text-[#1f1914]"} border border-amber-900/20 px-3 text-sm" />
-                <input id="mgr-price" type="number" min="0" step="1" required value="${escapeHtml(d.price)}" placeholder="Price ₱"
-                  class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]" />
+                <input id="mgr-sku" type="text" required value="${escapeHtml(d.sku)}" ${isEditing ? "readonly" : ""} placeholder="SKU (e.g. BWF-NEW)" class="tap-target w-full rounded-xl ${isEditing ? "bg-stone-100 text-stone-500 cursor-not-allowed" : "bg-[#fbf7f0] text-[#1f1914]"} border border-amber-900/20 px-3 text-sm" />
+                <input id="mgr-price" type="number" min="0" step="1" required value="${escapeHtml(d.price)}" placeholder="Price ₱" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]" />
               </div>
-              <input id="mgr-name" type="text" required value="${escapeHtml(d.name)}" placeholder="Item Name"
-                class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]" />
-
+              <input id="mgr-name" type="text" required value="${escapeHtml(d.name)}" placeholder="Item Name" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]" />
               <div class="space-y-2">
                 <select id="mgr-category" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]">
                   ${cats.map((c) => `<option value="${escapeHtml(c)}" ${!d.isNewCategory && d.category === c ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}
                   <option value="${NEW_CATEGORY_SENTINEL}" ${d.isNewCategory ? "selected" : ""}>+ Add New Category...</option>
                 </select>
-                ${d.isNewCategory ? `
-                  <input id="mgr-new-category" type="text" required value="${escapeHtml(d.newCategoryName)}" placeholder="New category name (e.g. Drinks, Desserts)"
-                    class="tap-target w-full rounded-xl bg-amber-50 border border-amber-400 px-3 text-sm text-[#1f1914] font-semibold" />
-                ` : ""}
+                ${d.isNewCategory ? `<input id="mgr-new-category" type="text" required value="${escapeHtml(d.newCategoryName)}" placeholder="New category name" class="tap-target w-full rounded-xl bg-amber-50 border border-amber-400 px-3 text-sm text-[#1f1914] font-semibold" />` : ""}
               </div>
-
-              <input id="mgr-desc" type="text" value="${escapeHtml(d.desc)}" placeholder="Short description"
-                class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]" />
+              <input id="mgr-desc" type="text" value="${escapeHtml(d.desc)}" placeholder="Short description" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]" />
               <div class="flex items-center gap-3 text-xs font-bold text-stone-700">
-                <label class="flex items-center gap-2">
-                  <input id="mgr-req-flavor" type="checkbox" ${d.requiresFlavor ? "checked" : ""} />
-                  Requires wing flavor
-                </label>
+                <label class="flex items-center gap-2"><input id="mgr-req-flavor" type="checkbox" ${d.requiresFlavor ? "checked" : ""} />Requires wing flavor</label>
                 ${d.requiresFlavor ? `<input id="mgr-flavor-count" type="number" min="1" max="6" value="${escapeHtml(d.flavorCount || 1)}" class="w-16 rounded-lg bg-[#fbf7f0] border border-amber-900/20 px-2 py-1 text-xs" />` : ""}
               </div>
-              <div class="space-y-1">
-                <label class="block text-xs font-bold text-stone-600">${isEditing ? "Replace Photo (optional)" : "Item Photo (optional)"}</label>
-                <input id="mgr-photo" type="file" accept="image/*" class="block w-full text-xs text-stone-600" />
-              </div>
+              <input id="mgr-photo" type="file" accept="image/*" class="block w-full text-xs text-stone-600" />
               ${d.error ? `<p class="text-xs text-rose-700 font-semibold">${escapeHtml(d.error)}</p>` : ""}
-              <button type="submit" ${d.saving ? "disabled" : ""} class="tap-target w-full rounded-xl ${isEditing ? "bg-sky-600 text-white" : "bg-amber-500 text-[#1f1914]"} font-extrabold text-sm">
-                ${d.saving ? "Compressing & Saving..." : isEditing ? "Update Item & Photo" : "Save Menu Item"}
-              </button>
+              <button type="submit" ${d.saving ? "disabled" : ""} class="tap-target w-full rounded-xl ${isEditing ? "bg-sky-600 text-white" : "bg-amber-500 text-[#1f1914]"} font-extrabold text-sm">${d.saving ? "Compressing & Saving..." : isEditing ? "Update Item & Photo" : "Save Menu Item"}</button>
             </form>
-
             <section class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-3 shadow-sm">
-              <div class="flex items-center justify-between gap-2">
-                <h2 class="text-sm font-extrabold text-amber-900 uppercase">📋 Tap Item to Edit (${filteredItems.length})</h2>
-              </div>
-              <input id="input-mgr-menu-search" type="search" value="${escapeHtml(state.managerMenuSearch)}" placeholder="Search item name, SKU, or category..."
-                class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]" />
+              <h2 class="text-sm font-extrabold text-amber-900 uppercase">📋 Tap Item to Edit (${filteredItems.length})</h2>
+              <input id="input-mgr-menu-search" type="search" value="${escapeHtml(state.managerMenuSearch)}" placeholder="Search item name, SKU, or category..." class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]" />
               <div class="divide-y divide-amber-900/10 max-h-96 overflow-y-auto scroll-smooth-ios">
                 ${filteredItems.map((item) => `
                   <div class="py-2.5 flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2.5 min-w-0">
-                      <img src="${escapeHtml(item.image_url || "icon-192.png")}" loading="lazy" alt="${escapeHtml(item.name)}"
-                        class="w-11 h-11 rounded-lg object-cover border border-amber-900/10 bg-[#fbf7f0] shrink-0"
-                        onerror="this.onerror=null;this.src='icon-192.png';" />
+                      <img src="${escapeHtml(item.image_url || "icon-192.png")}" loading="lazy" alt="${escapeHtml(item.name)}" class="w-11 h-11 rounded-lg object-cover border border-amber-900/10 bg-[#fbf7f0] shrink-0" onerror="this.onerror=null;this.src='icon-192.png';" />
                       <div class="min-w-0">
                         <div class="text-xs font-extrabold text-[#1f1914] truncate">${escapeHtml(item.name)}</div>
                         <div class="text-[11px] text-stone-500 truncate">${escapeHtml(item.category)} • ${formatPeso(item.price)}</div>
                       </div>
                     </div>
-                    <button type="button" data-edit-sku="${escapeHtml(item.sku)}"
-                      class="btn-mgr-edit-item tap-target px-3 rounded-lg bg-[#fbf7f0] hover:bg-amber-100 border border-amber-900/20 text-amber-900 text-xs font-extrabold shrink-0">
-                      Edit
-                    </button>
+                    <button type="button" data-edit-sku="${escapeHtml(item.sku)}" class="btn-mgr-edit-item tap-target px-3 rounded-lg bg-[#fbf7f0] hover:bg-amber-100 border border-amber-900/20 text-amber-900 text-xs font-extrabold shrink-0">Edit</button>
                   </div>
                 `).join("")}
               </div>
             </section>
-
             <section class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-2.5 shadow-sm">
               <h2 class="text-sm font-extrabold text-amber-900 uppercase">🛵 Live Rider Map</h2>
               <div id="manager-inspector-map" class="w-full h-64 rounded-xl overflow-hidden border border-amber-900/15 z-10"></div>
@@ -1836,11 +1608,8 @@
               <section class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-3 shadow-sm">
                 <h2 class="text-base font-extrabold text-[#1f1914]">Track Order & Live Rider</h2>
                 <div class="flex gap-2">
-                  <input id="input-lookup-token" type="text" value="${escapeHtml(state.lookupTokenInput)}" placeholder="Tracking token, THC code, or order #"
-                    class="tap-target flex-1 rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
-                  <button type="button" id="btn-lookup-order" ${state.trackingLoading ? "disabled" : ""} class="tap-target px-4 rounded-xl bg-amber-500 text-[#1f1914] font-bold text-sm">
-                    ${state.trackingLoading ? "..." : "Track"}
-                  </button>
+                  <input id="input-lookup-token" type="text" value="${escapeHtml(state.lookupTokenInput)}" placeholder="Tracking token, THC code, or order #" class="tap-target flex-1 rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
+                  <button type="button" id="btn-lookup-order" ${state.trackingLoading ? "disabled" : ""} class="tap-target px-4 rounded-xl bg-amber-500 text-[#1f1914] font-bold text-sm">${state.trackingLoading ? "..." : "Track"}</button>
                 </div>
                 ${state.trackingMessage ? `<p class="text-xs text-rose-700">${escapeHtml(state.trackingMessage)}</p>` : ""}
               </section>
@@ -1887,29 +1656,15 @@
         }
 
         if (!state.storeOpen) {
-          return `
-            <div class="rounded-2xl bg-white border border-rose-200 p-7 text-center space-y-3 shadow-sm">
-              <h2 class="text-2xl font-extrabold text-[#1f1914]">${escapeHtml(state.closedMessage)}</h2>
-              <p class="text-sm text-amber-800">${escapeHtml(state.scheduleNote)}</p>
-            </div>
-          `;
+          return `<div class="rounded-2xl bg-white border border-rose-200 p-7 text-center space-y-3 shadow-sm"><h2 class="text-2xl font-extrabold text-[#1f1914]">${escapeHtml(state.closedMessage)}</h2><p class="text-sm text-amber-800">${escapeHtml(state.scheduleNote)}</p></div>`;
         }
 
         return `
           <div class="space-y-4">
-            ${state.renovationMode ? `
-              <div class="rounded-xl bg-amber-100 border border-amber-400 p-3 text-xs font-bold text-amber-900">
-                🚧 ${escapeHtml(state.renovationNote)}
-              </div>
-            ` : ""}
-            <input id="input-menu-search" type="search" value="${escapeHtml(state.searchQuery)}" placeholder="Search burgers, wings, silog, wombo..."
-              class="tap-target w-full rounded-xl bg-white border border-amber-900/20 px-3.5 text-sm text-[#1f1914] shadow-sm" />
+            ${state.renovationMode ? `<div class="rounded-xl bg-amber-100 border border-amber-400 p-3 text-xs font-bold text-amber-900">🚧 ${escapeHtml(state.renovationNote)}</div>` : ""}
+            <input id="input-menu-search" type="search" value="${escapeHtml(state.searchQuery)}" placeholder="Search burgers, wings, silog, wombo..." class="tap-target w-full rounded-xl bg-white border border-amber-900/20 px-3.5 text-sm text-[#1f1914] shadow-sm" />
             <div class="flex gap-2 overflow-x-auto pb-1 scroll-smooth-ios">
-              ${categoriesList.map((cat) => `
-                <button data-cat="${escapeHtml(cat)}" class="btn-category tap-target px-3.5 rounded-full text-xs font-bold whitespace-nowrap border ${
-                  state.selectedCategory === cat ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-white text-stone-700 border-amber-900/15"
-                }">${escapeHtml(cat)}</button>
-              `).join("")}
+              ${categoriesList.map((cat) => `<button data-cat="${escapeHtml(cat)}" class="btn-category tap-target px-3.5 rounded-full text-xs font-bold whitespace-nowrap border ${state.selectedCategory === cat ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-white text-stone-700 border-amber-900/15"}">${escapeHtml(cat)}</button>`).join("")}
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               ${filteredMenu.map((item) => {
@@ -1918,22 +1673,15 @@
                 return `
                   <div class="rounded-2xl bg-white border ${item.available ? "border-amber-900/15 shadow-sm" : "border-stone-200 opacity-60"} p-4 flex flex-col justify-between gap-3">
                     <div class="space-y-2">
-                      <img src="${escapeHtml(item.image_url || "icon-192.png")}" loading="lazy" alt="${escapeHtml(item.name)}"
-                        class="w-full h-36 rounded-xl object-cover bg-[#fbf7f0] border border-amber-900/10"
-                        onerror="this.onerror=null;this.src='icon-192.png';" />
-                      <div class="flex justify-between">
-                        <span class="text-[11px] font-bold uppercase text-amber-800">${escapeHtml(item.category)}</span>
-                        <span class="text-[11px] font-semibold ${item.available ? "text-emerald-700" : "text-rose-700"}">${item.available ? "Available" : "Sold Out"}</span>
-                      </div>
+                      <img src="${escapeHtml(item.image_url || "icon-192.png")}" loading="lazy" alt="${escapeHtml(item.name)}" class="w-full h-36 rounded-xl object-cover bg-[#fbf7f0] border border-amber-900/10" onerror="this.onerror=null;this.src='icon-192.png';" />
+                      <div class="flex justify-between"><span class="text-[11px] font-bold uppercase text-amber-800">${escapeHtml(item.category)}</span><span class="text-[11px] font-semibold ${item.available ? "text-emerald-700" : "text-rose-700"}">${item.available ? "Available" : "Sold Out"}</span></div>
                       <h3 class="text-base font-extrabold text-[#1f1914]">${escapeHtml(item.name)}</h3>
                       <p class="text-xs text-stone-500">${escapeHtml(item.desc || "")}</p>
                     </div>
                     <div class="flex items-center justify-between pt-2 border-t border-amber-900/10">
                       <span class="text-base font-extrabold text-amber-800">${formatPeso(item.price)}</span>
                       ${canOrder
-                        ? `<button data-sku="${escapeHtml(item.sku)}" class="${item.requires_flavor ? "btn-pick-flavor" : "btn-add-simple"} tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1f1914] font-extrabold text-xs">
-                            ${item.requires_flavor ? "Choose Flavor" : "Add to Cart"}${inCartQty > 0 ? ` (${inCartQty})` : ""}
-                          </button>`
+                        ? `<button data-sku="${escapeHtml(item.sku)}" class="${item.requires_flavor ? "btn-pick-flavor" : "btn-add-simple"} tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1f1914] font-extrabold text-xs">${item.requires_flavor ? "Choose Flavor" : "Add to Cart"}${inCartQty > 0 ? ` (${inCartQty})` : ""}</button>`
                         : `<button disabled class="tap-target px-3 rounded-xl bg-[#f6efe2] text-stone-400 text-xs font-bold">${state.renovationMode ? "Upgrading" : "Sold Out"}</button>`}
                     </div>
                   </div>
@@ -1956,12 +1704,8 @@
               <button type="button" id="btn-rider-refresh-gps" class="tap-target px-3.5 rounded-xl bg-sky-500 text-white font-extrabold text-xs shrink-0">Refresh GPS</button>
             </div>
             <div class="grid grid-cols-2 gap-2">
-              <button id="rtab-active" class="tap-target rounded-xl text-xs font-extrabold ${state.riderTab === "active" ? "bg-sky-500 text-white" : "bg-white text-stone-700 border border-amber-900/15"}">
-                Ready / Active (${riderDeliveries.length})
-              </button>
-              <button id="rtab-history" class="tap-target rounded-xl text-xs font-extrabold ${state.riderTab === "history" ? "bg-sky-500 text-white" : "bg-white text-stone-700 border border-amber-900/15"}">
-                History (${deliveryHistory.length})
-              </button>
+              <button id="rtab-active" class="tap-target rounded-xl text-xs font-extrabold ${state.riderTab === "active" ? "bg-sky-500 text-white" : "bg-white text-stone-700 border border-amber-900/15"}">Ready / Active (${riderDeliveries.length})</button>
+              <button id="rtab-history" class="tap-target rounded-xl text-xs font-extrabold ${state.riderTab === "history" ? "bg-sky-500 text-white" : "bg-white text-stone-700 border border-amber-900/15"}">History (${deliveryHistory.length})</button>
             </div>
             ${state.riderTab === "history" ? renderHistoryOrdersList(deliveryHistory) : (
               riderDeliveries.length === 0
@@ -2009,31 +1753,56 @@
         if (orders.length === 0) return `<div class="rounded-2xl bg-white border border-amber-900/15 p-8 text-center text-sm text-stone-500">No active orders.</div>`;
         return `<div class="space-y-3">${orders.map((ord) => {
           const isDelivery = String(ord.order_type || "").toLowerCase() === "delivery";
+          const isCash = String(ord.payment_method || "").toLowerCase() === "cash";
+          const items = extractOrderItems(ord);
+          const subtotal = Number(ord.food_subtotal ?? ord.total_amount ?? 0);
           const feeVal = state.feeDrafts[ord.order_number] !== undefined
             ? state.feeDrafts[ord.order_number]
             : (ord.delivery_fee ?? ord.delivery_fee_estimate ?? "");
+          const effectiveFee = isDelivery ? Number(feeVal || 0) : 0;
+          const finalTotal = ord.delivery_fee_confirmed && ord.final_total !== null && ord.final_total !== undefined
+            ? Number(ord.final_total)
+            : subtotal + effectiveFee;
+          const tender = extractCashTenderFromNotes(ord);
+          const estChange = tender !== null && Number.isFinite(tender) ? Math.max(0, tender - finalTotal) : null;
           const paid = isOrderPaid(ord);
           const proofUrl = resolveProofUrl(ord);
-          const loyverseText = encodeURIComponent(formatLoyverseOrderText(ord, ord.items || []));
+          const copiedAt = state.loyverseCopied?.[String(ord.order_number)] || "";
+          const loyverseText = encodeURIComponent(formatLoyverseOrderText(ord, items));
+
           return `
             <div class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-3 shadow-sm">
               <div class="flex justify-between gap-2">
                 <div>
                   <div class="text-base font-extrabold text-[#1f1914]">#${escapeHtml(ord.order_number)} • ${escapeHtml(ord.customer_name)}</div>
                   <div class="text-xs text-stone-500">${escapeHtml(ord.phone)} • ${escapeHtml(String(ord.order_type || "").toUpperCase())}</div>
+                  ${isDelivery ? `<div class="text-xs text-amber-800 font-semibold">${escapeHtml(ord.delivery_location || "")}${ord.delivery_address ? ` — ${escapeHtml(ord.delivery_address)}` : ""}</div>` : ""}
                 </div>
-                <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(ord.status)}</span>
+                <div class="flex flex-col items-end gap-1">
+                  <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(ord.status)}</span>
+                  ${copiedAt ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">Loyverse ${escapeHtml(copiedAt)}</span>` : ""}
+                </div>
               </div>
+
               <div class="bg-[#fbf7f0] rounded-xl p-3 border border-amber-900/10 text-xs space-y-1 text-stone-700">
-                ${(ord.items || []).map((it) => `<div class="flex justify-between"><span>${it.quantity}x ${escapeHtml(it.product_name || it.name)}${it.flavor ? ` (${escapeHtml(it.flavor)})` : ""}</span><span>${formatPeso(it.subtotal ?? (it.unit_price || 0) * (it.quantity || 1))}</span></div>`).join("")}
-                <div class="pt-1.5 border-t border-amber-900/10 flex justify-between font-bold text-[#1f1914]"><span>Food Subtotal</span><span>${formatPeso(ord.food_subtotal ?? ord.total_amount)}</span></div>
+                ${items.length > 0
+                  ? items.map((it) => `<div class="flex justify-between gap-2"><span>${it.quantity || 1}x ${escapeHtml(it.product_name || it.name || "")}${it.flavor ? ` (${escapeHtml(it.flavor)})` : ""}</span><span class="font-semibold shrink-0">${formatPeso(it.subtotal ?? (it.unit_price || 0) * (it.quantity || 1))}</span></div>`).join("")
+                  : `<div class="text-stone-600">${escapeHtml(ord.summary || "Items recorded on order")}</div>`}
+                <div class="pt-1.5 border-t border-amber-900/10 flex justify-between font-bold text-[#1f1914]"><span>Food Subtotal</span><span>${formatPeso(subtotal)}</span></div>
                 <div class="flex justify-between text-amber-800 font-bold">
                   <span>Final Total</span>
-                  <span>${ord.delivery_fee_confirmed && ord.final_total !== null ? formatPeso(ord.final_total) : "Confirm fee below"}</span>
+                  <span>${ord.delivery_fee_confirmed && ord.final_total !== null ? formatPeso(ord.final_total) : `${formatPeso(finalTotal)} (est.)`}</span>
                 </div>
+                ${isCash && tender !== null ? `
+                  <div class="pt-1 border-t border-amber-900/10 flex justify-between text-emerald-800 font-extrabold">
+                    <span>Cash Tender: ${formatPeso(tender)}</span>
+                    <span>Change: ${formatPeso(estChange)}</span>
+                  </div>
+                ` : ""}
               </div>
+
               <div class="rounded-xl bg-[#fbf7f0] border ${paid ? "border-emerald-300" : "border-amber-300"} p-3 text-xs space-y-2">
-                <div class="flex justify-between items-center">
+                <div class="flex justify-between items-center gap-2">
                   <span>Method: <strong class="text-amber-900">${escapeHtml(paymentLabel(ord.payment_method))}</strong> • <strong class="${paid ? "text-emerald-700" : "text-amber-800"}">${paid ? "PAID" : "UNPAID"}</strong></span>
                   ${!paid ? `<button type="button" data-mark-paid-order="${escapeHtml(ord.order_number)}" class="btn-mark-paid tap-target px-3 rounded-lg bg-emerald-600 text-white font-extrabold">✓ Mark Paid</button>` : `<span class="text-emerald-700 font-bold">Verified</span>`}
                 </div>
@@ -2044,15 +1813,18 @@
                   </a>
                 ` : ""}
               </div>
-              ${isDelivery ? `
-                <div class="flex items-center gap-2 text-xs">
+
+              <div class="flex flex-wrap items-center gap-2 text-xs">
+                ${isDelivery ? `
                   <input data-fee-order="${escapeHtml(ord.order_number)}" type="number" min="0" value="${escapeHtml(feeVal)}" placeholder="Fee ₱"
                     class="input-fee-draft tap-target w-24 rounded-lg bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]" />
-                  <button type="button" data-decide-order="${escapeHtml(ord.order_number)}" data-accept="true" class="btn-decide tap-target px-3.5 rounded-lg bg-amber-500 text-[#1f1914] font-extrabold">Save Fee & Confirm</button>
-                </div>
-              ` : ""}
+                ` : ""}
+                <button type="button" data-decide-order="${escapeHtml(ord.order_number)}" data-accept="true" class="btn-decide tap-target px-3.5 rounded-lg bg-amber-500 text-[#1f1914] font-extrabold">${isDelivery ? "Save Fee & Confirm" : "Confirm Order"}</button>
+                <button type="button" data-decide-order="${escapeHtml(ord.order_number)}" data-accept="false" class="btn-decide tap-target px-3.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-extrabold">Reject</button>
+              </div>
+
               <div class="flex flex-wrap gap-2">
-                <button type="button" data-loyverse-text="${loyverseText}" class="btn-copy-loyverse tap-target px-3.5 rounded-xl bg-amber-400 text-[#1f1914] font-extrabold text-xs">Copy for Loyverse</button>
+                <button type="button" data-order-num="${escapeHtml(ord.order_number)}" data-loyverse-text="${loyverseText}" class="btn-copy-loyverse tap-target px-3.5 rounded-xl bg-amber-400 text-[#1f1914] font-extrabold text-xs">${copiedAt ? "Copied Again" : "Copy for Loyverse"}</button>
                 <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="preparing" class="btn-advance tap-target px-3.5 rounded-xl bg-[#f6efe2] border border-amber-900/15 text-[#1f1914] font-bold text-xs">Preparing</button>
                 <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="ready" class="btn-advance tap-target px-3.5 rounded-xl bg-sky-500 text-white font-extrabold text-xs">Ready → Rider</button>
                 <button data-status-order="${escapeHtml(ord.order_number)}" data-next-status="completed" class="btn-advance tap-target px-3.5 rounded-xl bg-emerald-600 text-white font-extrabold text-xs">Complete</button>
@@ -2077,55 +1849,32 @@
         return `
           <div class="space-y-4">
             <div class="rounded-2xl bg-white border border-amber-900/15 p-4 flex items-center justify-between gap-3 shadow-sm">
-              <div>
-                <div class="text-xs uppercase font-extrabold text-amber-800">Store Status</div>
-                <div class="text-sm font-bold text-[#1f1914]">${state.storeOpen ? "OPEN" : "CLOSED"}</div>
-              </div>
-              <button id="btn-toggle-store-open" data-next-open="${!state.storeOpen}" class="tap-target px-4 rounded-xl text-xs font-extrabold ${state.storeOpen ? "bg-rose-600 text-white" : "bg-emerald-600 text-white"}">
-                ${state.storeOpen ? "Close Store" : "Open Store"}
-              </button>
+              <div><div class="text-xs uppercase font-extrabold text-amber-800">Store Status</div><div class="text-sm font-bold text-[#1f1914]">${state.storeOpen ? "OPEN" : "CLOSED"}</div></div>
+              <button id="btn-toggle-store-open" data-next-open="${!state.storeOpen}" class="tap-target px-4 rounded-xl text-xs font-extrabold ${state.storeOpen ? "bg-rose-600 text-white" : "bg-emerald-600 text-white"}">${state.storeOpen ? "Close Store" : "Open Store"}</button>
             </div>
             <div class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-2 shadow-sm">
               <div class="text-xs uppercase font-extrabold text-amber-800">Payment Methods</div>
               ${methodsList.map((pm) => `
                 <div class="flex items-center justify-between py-1.5 border-t border-amber-900/10 first:border-t-0">
                   <span class="text-sm font-bold text-[#1f1914]">${escapeHtml(pm.label)}</span>
-                  <button data-pm-method="${escapeHtml(pm.method)}" data-next-avail="${!pm.available}" class="btn-toggle-pm tap-target px-3 rounded-xl text-xs font-extrabold ${pm.available ? "bg-emerald-600 text-white" : "bg-[#f6efe2] text-rose-700"}">
-                    ${pm.available ? "Available" : "Unavailable"}
-                  </button>
+                  <button data-pm-method="${escapeHtml(pm.method)}" data-next-avail="${!pm.available}" class="btn-toggle-pm tap-target px-3 rounded-xl text-xs font-extrabold ${pm.available ? "bg-emerald-600 text-white" : "bg-[#f6efe2] text-rose-700"}">${pm.available ? "Available" : "Unavailable"}</button>
                 </div>
               `).join("")}
             </div>
             <div class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-3 shadow-sm">
-              <div class="flex items-center justify-between">
-                <div class="text-xs uppercase font-extrabold text-amber-800">Wing Flavors Availability</div>
-                <span class="text-[11px] text-stone-500">Tap to toggle</span>
-              </div>
+              <div class="flex items-center justify-between"><div class="text-xs uppercase font-extrabold text-amber-800">Wing Flavors Availability</div><span class="text-[11px] text-stone-500">Tap to toggle</span></div>
               <div class="grid grid-cols-2 gap-2">
                 ${WING_FLAVORS.map((fl) => {
                   const avail = isFlavorAvailable(fl);
-                  return `
-                    <button type="button" data-flavor-name="${escapeHtml(fl)}" data-next-avail="${!avail}"
-                      class="btn-toggle-flavor tap-target px-3 py-2.5 rounded-xl text-xs font-bold border flex flex-col items-center justify-center ${
-                        avail ? "bg-[#fbf7f0] text-[#1f1914] border-emerald-300" : "bg-stone-100 text-stone-400 border-rose-200"
-                      }">
-                      <span>${escapeHtml(fl)}</span>
-                      <span class="text-[10px] font-extrabold ${avail ? "text-emerald-700" : "text-rose-700"}">${avail ? "Available" : "Sold Out"}</span>
-                    </button>
-                  `;
+                  return `<button type="button" data-flavor-name="${escapeHtml(fl)}" data-next-avail="${!avail}" class="btn-toggle-flavor tap-target px-3 py-2.5 rounded-xl text-xs font-bold border flex flex-col items-center justify-center ${avail ? "bg-[#fbf7f0] text-[#1f1914] border-emerald-300" : "bg-stone-100 text-stone-400 border-rose-200"}"><span>${escapeHtml(fl)}</span><span class="text-[10px] font-extrabold ${avail ? "text-emerald-700" : "text-rose-700"}">${avail ? "Available" : "Sold Out"}</span></button>`;
                 }).join("")}
               </div>
             </div>
             <div class="rounded-2xl bg-white border border-amber-900/15 divide-y divide-amber-900/10 shadow-sm">
               ${state.menu.map((item) => `
                 <div class="p-3.5 flex items-center justify-between gap-2">
-                  <div>
-                    <div class="text-sm font-bold text-[#1f1914]">${escapeHtml(item.name)}</div>
-                    <div class="text-xs text-stone-500">${escapeHtml(item.category)} • ${formatPeso(item.price)}</div>
-                  </div>
-                  <button data-stock-sku="${escapeHtml(item.sku)}" data-next-avail="${!item.available}" class="btn-toggle-stock tap-target px-3.5 rounded-xl text-xs font-extrabold ${item.available ? "bg-emerald-600 text-white" : "bg-[#f6efe2] text-rose-700"}">
-                    ${item.available ? "Available" : "Sold Out"}
-                  </button>
+                  <div><div class="text-sm font-bold text-[#1f1914]">${escapeHtml(item.name)}</div><div class="text-xs text-stone-500">${escapeHtml(item.category)} • ${formatPeso(item.price)}</div></div>
+                  <button data-stock-sku="${escapeHtml(item.sku)}" data-next-avail="${!item.available}" class="btn-toggle-stock tap-target px-3.5 rounded-xl text-xs font-extrabold ${item.available ? "bg-emerald-600 text-white" : "bg-[#f6efe2] text-rose-700"}">${item.available ? "Available" : "Sold Out"}</button>
                 </div>
               `).join("")}
             </div>
@@ -2149,11 +1898,7 @@
                 ${WING_FLAVORS.map((fl) => {
                   const avail = isFlavorAvailable(fl);
                   const selected = avail && state.pickedFlavors.includes(fl);
-                  return `
-                    <button type="button" data-flavor="${escapeHtml(fl)}" ${!avail ? "disabled" : ""} class="btn-flavor-choice tap-target px-3 py-2 rounded-xl text-xs font-bold border ${
-                      !avail ? "bg-stone-100 text-stone-400 border-stone-200" : selected ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-[#fbf7f0] text-stone-700 border-amber-900/15"
-                    }">${escapeHtml(fl)}</button>
-                  `;
+                  return `<button type="button" data-flavor="${escapeHtml(fl)}" ${!avail ? "disabled" : ""} class="btn-flavor-choice tap-target px-3 py-2 rounded-xl text-xs font-bold border ${!avail ? "bg-stone-100 text-stone-400 border-stone-200" : selected ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-[#fbf7f0] text-stone-700 border-amber-900/15"}">${escapeHtml(fl)}</button>`;
                 }).join("")}
               </div>
               <div class="flex gap-2">
@@ -2169,8 +1914,14 @@
         if (!state.checkoutOpen || state.renovationMode) return "";
         const f = state.checkoutForm;
         const isDelivery = f.orderType === "delivery";
+        const isCash = f.paymentMethod === "cash";
         const activePmObj = state.paymentMethods[f.paymentMethod] || DEFAULT_PAYMENT_METHODS.cash;
         const isElectronic = isElectronicMethod(f.paymentMethod);
+        const estimatedTotal = subtotal + estFee;
+        const tenderNum = Number(f.cashTenderAmount);
+        const hasTender = isCash && String(f.cashTenderAmount || "").trim() !== "" && Number.isFinite(tenderNum);
+        const estChange = hasTender ? Math.max(0, tenderNum - estimatedTotal) : 0;
+
         return `
           <div class="fixed inset-0 z-40 bg-stone-950/65 overflow-y-auto p-3 flex justify-center items-start scroll-smooth-ios">
             <form id="form-customer-checkout" class="w-full max-w-lg rounded-2xl bg-white border border-amber-500/40 p-5 space-y-4 my-4 shadow-xl">
@@ -2193,11 +1944,19 @@
               <div class="grid grid-cols-3 gap-2">
                 ${["cash", "gcash", "maribank"].map((pm) => {
                   const info = state.paymentMethods[pm];
-                  return `<button type="button" data-pay-method="${pm}" ${!info?.available ? "disabled" : ""} class="btn-pay-method tap-target rounded-xl text-xs font-extrabold border ${
-                    !info?.available ? "bg-stone-100 text-stone-400 border-stone-200" : f.paymentMethod === pm ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-[#fbf7f0] text-stone-700 border-amber-900/15"
-                  }">${escapeHtml(info?.label || pm)}</button>`;
+                  return `<button type="button" data-pay-method="${pm}" ${!info?.available ? "disabled" : ""} class="btn-pay-method tap-target rounded-xl text-xs font-extrabold border ${!info?.available ? "bg-stone-100 text-stone-400 border-stone-200" : f.paymentMethod === pm ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-[#fbf7f0] text-stone-700 border-amber-900/15"}">${escapeHtml(info?.label || pm)}</button>`;
                 }).join("")}
               </div>
+              ${isCash ? `
+                <div class="space-y-2 bg-[#fbf7f0] border border-amber-900/15 p-3 rounded-xl">
+                  <label for="input-cash-tender" class="block text-xs font-extrabold text-amber-900">Cash Amount to Pay (₱) — optional for exact cash</label>
+                  <input id="input-cash-tender" type="number" min="0" step="1" value="${escapeHtml(f.cashTenderAmount)}" placeholder="e.g. 500 or 1000" class="tap-target w-full rounded-xl bg-white border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
+                  <div class="text-xs flex justify-between font-bold text-stone-700">
+                    <span>Est. Total: ${formatPeso(estimatedTotal)}</span>
+                    <span class="${hasTender && tenderNum < estimatedTotal ? "text-rose-700" : "text-emerald-700"}">${hasTender ? (tenderNum < estimatedTotal ? "Insufficient cash" : `Est. Change: ${formatPeso(estChange)}`) : "Exact cash"}</span>
+                  </div>
+                </div>
+              ` : ""}
               ${isElectronic ? `
                 <div class="space-y-2 bg-[#fbf7f0] border border-amber-900/15 p-3 rounded-xl">
                   ${activePmObj.qr_url ? `<img src="${escapeHtml(activePmObj.qr_url)}" class="max-h-56 mx-auto rounded-lg bg-white p-2 border border-amber-900/10" />` : ""}
@@ -2211,9 +1970,7 @@
                 <span>${isDelivery ? `Est. Fee: ${formatPeso(estFee)}` : "Pickup: ₱0"}</span>
               </div>
               ${state.checkoutError ? `<p class="text-xs text-rose-700 font-semibold">${escapeHtml(state.checkoutError)}</p>` : ""}
-              <button type="submit" ${state.submittingOrder ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 text-[#1f1914] font-extrabold text-sm">
-                ${state.submittingOrder ? "Submitting..." : "Place Order"}
-              </button>
+              <button type="submit" ${state.submittingOrder ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 text-[#1f1914] font-extrabold text-sm">${state.submittingOrder ? "Submitting..." : "Place Order"}</button>
             </form>
           </div>
         `;
@@ -2242,13 +1999,15 @@
         document.querySelectorAll(".btn-order-type").forEach((b) => b.onclick = () => { state.checkoutForm.orderType = b.dataset.orderType; render(); });
         document.querySelectorAll(".btn-pay-method").forEach((b) => b.onclick = () => { state.checkoutForm.paymentMethod = b.dataset.payMethod; render(); });
         if ($("form-customer-checkout")) {
-          $("form-customer-checkout").oninput = () => {
+          $("form-customer-checkout").oninput = (e) => {
             if ($("input-cust-name")) state.checkoutForm.customerName = $("input-cust-name").value;
             if ($("input-cust-phone")) state.checkoutForm.phone = $("input-cust-phone").value;
             if ($("select-delivery-loc")) state.checkoutForm.deliveryLocation = $("select-delivery-loc").value;
             if ($("input-delivery-addr")) state.checkoutForm.deliveryAddress = $("input-delivery-addr").value;
+            if ($("input-cash-tender")) state.checkoutForm.cashTenderAmount = $("input-cash-tender").value;
             if ($("input-pay-ref")) state.checkoutForm.paymentReference = $("input-pay-ref").value;
             if ($("input-order-notes")) state.checkoutForm.notes = $("input-order-notes").value;
+            if (e.target && e.target.id === "input-cash-tender") render();
           };
           $("form-customer-checkout").onchange = (e) => {
             if (e.target.id === "input-pay-proof") state.checkoutForm.proofFile = e.target.files?.[0] || null;
@@ -2258,16 +2017,10 @@
         }
         if ($("input-lookup-token")) {
           $("input-lookup-token").oninput = (e) => { state.lookupTokenInput = e.target.value; };
-          $("input-lookup-token").onkeydown = (e) => {
-            if (e.key === "Enter") { e.preventDefault(); fetchCustomerTracking(state.lookupTokenInput); }
-          };
+          $("input-lookup-token").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); fetchCustomerTracking(state.lookupTokenInput); } };
         }
         if ($("btn-lookup-order")) $("btn-lookup-order").onclick = () => fetchCustomerTracking(state.lookupTokenInput);
-        document.querySelectorAll(".btn-select-history").forEach((b) => b.onclick = () => {
-          const ref = b.dataset.selectToken || "";
-          state.lookupTokenInput = ref;
-          fetchCustomerTracking(ref);
-        });
+        document.querySelectorAll(".btn-select-history").forEach((b) => b.onclick = () => { const ref = b.dataset.selectToken || ""; state.lookupTokenInput = ref; fetchCustomerTracking(ref); });
         if ($("form-manager-menu")) {
           $("form-manager-menu").oninput = () => {
             if (!state.editingSku && $("mgr-sku")) state.menuDraft.sku = $("mgr-sku").value;
@@ -2279,17 +2032,10 @@
           };
           $("form-manager-menu").onchange = (e) => {
             if (e.target.id === "mgr-category") {
-              if (e.target.value === NEW_CATEGORY_SENTINEL) {
-                state.menuDraft.isNewCategory = true;
-                state.menuDraft.newCategoryName = "";
-              } else {
-                state.menuDraft.isNewCategory = false;
-                state.menuDraft.category = e.target.value;
-              }
+              if (e.target.value === NEW_CATEGORY_SENTINEL) { state.menuDraft.isNewCategory = true; state.menuDraft.newCategoryName = ""; }
+              else { state.menuDraft.isNewCategory = false; state.menuDraft.category = e.target.value; }
               render();
-              if (e.target.value === NEW_CATEGORY_SENTINEL) {
-                setTimeout(() => document.getElementById("mgr-new-category")?.focus(), 0);
-              }
+              if (e.target.value === NEW_CATEGORY_SENTINEL) setTimeout(() => document.getElementById("mgr-new-category")?.focus(), 0);
             }
             if (e.target.id === "mgr-req-flavor") {
               state.menuDraft.requiresFlavor = e.target.checked;
@@ -2300,10 +2046,7 @@
               const file = e.target.files?.[0] || null;
               clearMenuDraftPreview();
               state.menuDraft.photoFile = file;
-              if (file) {
-                state.menuDraft.previewUrl = URL.createObjectURL(file);
-                render();
-              }
+              if (file) { state.menuDraft.previewUrl = URL.createObjectURL(file); render(); }
             }
           };
           $("form-manager-menu").onsubmit = managerSaveMenuItem;
@@ -2314,20 +2057,12 @@
             state.managerMenuSearch = e.target.value;
             render();
             const inp = document.getElementById("input-mgr-menu-search");
-            if (inp) {
-              inp.focus();
-              inp.setSelectionRange(inp.value.length, inp.value.length);
-            }
+            if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
           };
         }
-        document.querySelectorAll(".btn-mgr-edit-item").forEach((b) => {
-          b.onclick = () => loadItemIntoManagerForm(b.dataset.editSku);
-        });
+        document.querySelectorAll(".btn-mgr-edit-item").forEach((b) => b.onclick = () => loadItemIntoManagerForm(b.dataset.editSku));
         if ($("form-staff-login")) {
-          $("form-staff-login").oninput = () => {
-            state.staffEmail = $("input-staff-email")?.value || "";
-            state.staffPassword = $("input-staff-password")?.value || "";
-          };
+          $("form-staff-login").oninput = () => { state.staffEmail = $("input-staff-email")?.value || ""; state.staffPassword = $("input-staff-password")?.value || ""; };
           $("form-staff-login").onsubmit = staffLogin;
         }
         if ($("btn-staff-logout")) $("btn-staff-logout").onclick = staffLogout;
@@ -2339,7 +2074,7 @@
         if ($("rtab-active")) $("rtab-active").onclick = () => { state.riderTab = "active"; render(); };
         if ($("rtab-history")) $("rtab-history").onclick = () => { state.riderTab = "history"; render(); };
         document.querySelectorAll(".btn-rider-step").forEach((b) => b.onclick = () => riderAction(state.staffOrders.find((o) => String(o.order_number) === b.dataset.riderOrder), b.dataset.riderNext));
-        document.querySelectorAll(".btn-copy-loyverse").forEach((b) => b.onclick = () => copyLoyverseOrder(b, b.dataset.loyverseText || ""));
+        document.querySelectorAll(".btn-copy-loyverse").forEach((b) => b.onclick = () => copyLoyverseOrder(b, b.dataset.loyverseText || "", b.dataset.orderNum || ""));
         document.querySelectorAll(".input-fee-draft").forEach((inp) => inp.oninput = () => { state.feeDrafts[inp.dataset.feeOrder] = inp.value; });
         document.querySelectorAll(".btn-mark-paid").forEach((b) => b.onclick = () => staffMarkPaid(state.staffOrders.find((o) => String(o.order_number) === b.dataset.markPaidOrder)));
         document.querySelectorAll(".btn-decide").forEach((b) => b.onclick = () => staffDecide(state.staffOrders.find((o) => String(o.order_number) === b.dataset.decideOrder), b.dataset.accept === "true"));
@@ -2366,7 +2101,7 @@
     (function () {
       if (!("serviceWorker" in navigator)) return;
 
-      const SW_VERSION = "2026-12-23-5"; // match sw.js
+      const SW_VERSION = "2026-12-23-6"; // match sw.js
       const updateBanner = document.getElementById("thc-update-banner");
       const updateNowBtn = document.getElementById("thc-update-now-btn");
 
@@ -2405,9 +2140,7 @@
             const installing = reg.installing;
             if (!installing) return;
             installing.addEventListener("statechange", () => {
-              if (installing.state === "installed" && navigator.serviceWorker.controller) {
-                showUpdatePrompt(installing);
-              }
+              if (installing.state === "installed" && navigator.serviceWorker.controller) showUpdatePrompt(installing);
             });
           });
 
@@ -2430,20 +2163,12 @@
 
       const ua = navigator.userAgent || "";
       const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-      const isStandalone =
-        window.matchMedia("(display-mode: standalone)").matches ||
-        window.navigator.standalone === true;
+      const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
 
-      if (isStandalone) {
-        installBanner.style.display = "none";
-        return;
-      }
+      if (isStandalone) { installBanner.style.display = "none"; return; }
 
       let deferredPrompt = null;
-
-      if (isIos) {
-        installBanner.style.display = "block";
-      }
+      if (isIos) installBanner.style.display = "block";
 
       window.addEventListener("beforeinstallprompt", (event) => {
         event.preventDefault();
@@ -2459,18 +2184,12 @@
           installBanner.style.display = "none";
           return;
         }
-        if (isIos && iosModal) {
-          iosModal.style.display = "flex";
-        }
+        if (isIos && iosModal) iosModal.style.display = "flex";
       });
 
       if (iosCloseBtn && iosModal) {
-        iosCloseBtn.addEventListener("click", () => {
-          iosModal.style.display = "none";
-        });
-        iosModal.addEventListener("click", (event) => {
-          if (event.target === iosModal) iosModal.style.display = "none";
-        });
+        iosCloseBtn.addEventListener("click", () => { iosModal.style.display = "none"; });
+        iosModal.addEventListener("click", (event) => { if (event.target === iosModal) iosModal.style.display = "none"; });
       }
 
       window.addEventListener("appinstalled", () => {
