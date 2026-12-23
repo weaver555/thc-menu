@@ -322,10 +322,46 @@
           Math.abs(nLat) <= 90 && Math.abs(nLng) <= 180 && !(nLat === 0 && nLng === 0);
       }
 
+      function normalizeItemRow(raw) {
+        if (!raw) return null;
+        if (typeof raw === "string") {
+          const trimmed = raw.trim();
+          if (!trimmed) return null;
+          try {
+            const parsed = JSON.parse(trimmed);
+            if (parsed && typeof parsed === "object") return normalizeItemRow(parsed);
+          } catch (_e) {}
+          return { name: trimmed, product_name: trimmed, quantity: 1, unit_price: 0, subtotal: 0 };
+        }
+        if (typeof raw !== "object") return null;
+        const sku = String(raw.sku || raw.product_id || raw.product_sku || "").trim();
+        const menuMatch = sku ? state.menu.find((m) => m.sku === sku) : null;
+        const qty = Number(raw.quantity ?? raw.qty ?? 1) || 1;
+        const name = String(
+          raw.product_name || raw.name || raw.item_name || raw.title || raw.label || menuMatch?.name || sku || ""
+        ).trim();
+        const flavor = String(raw.flavor || raw.flavors || raw.option || "").trim();
+        const unitPrice = Number(raw.unit_price ?? raw.price ?? menuMatch?.price ?? 0) || 0;
+        const subtotal = Number(raw.subtotal ?? raw.line_total ?? (unitPrice * qty)) || 0;
+        return { sku, name, product_name: name, flavor, quantity: qty, unit_price: unitPrice, subtotal };
+      }
+
       function extractOrderItems(order) {
         if (!order) return [];
-        if (Array.isArray(order.items) && order.items.length > 0) return order.items;
-        if (Array.isArray(order.order_items) && order.order_items.length > 0) return order.order_items;
+        const sources = [order.items, order.order_items];
+        for (const src of sources) {
+          if (Array.isArray(src) && src.length > 0) {
+            return src.map(normalizeItemRow).filter(Boolean);
+          }
+          if (typeof src === "string" && src.trim()) {
+            try {
+              const parsed = JSON.parse(src);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                return parsed.map(normalizeItemRow).filter(Boolean);
+              }
+            } catch (_e) {}
+          }
+        }
         return [];
       }
 
@@ -396,7 +432,7 @@
           : [order.delivery_location, order.delivery_address].filter(Boolean).join(" - ");
         const cell = order.phone || "";
         const ordersList = (items || []).length > 0
-          ? items.map((i) => `${i.quantity || 1}x ${i.name || i.product_name || ""}${i.flavor ? ` (${i.flavor})` : ""}`.trim()).join(", ")
+          ? items.map((i) => `${i.quantity || 1}x ${i.name || i.product_name || "Item"}${i.flavor ? ` (${i.flavor})` : ""}`.trim()).join(", ")
           : (order.summary || "");
 
         const computedTotal = order.final_total !== null && order.final_total !== undefined
@@ -509,20 +545,9 @@
         managerMenuSearch: "",
         editingSku: null,
         menuDraft: {
-          sku: "",
-          name: "",
-          category: "Burger w/ Fries",
-          isNewCategory: false,
-          newCategoryName: "",
-          price: "",
-          desc: "",
-          imageUrl: "icon-192.png",
-          previewUrl: "",
-          requiresFlavor: false,
-          flavorCount: 0,
-          photoFile: null,
-          saving: false,
-          error: ""
+          sku: "", name: "", category: "Burger w/ Fries", isNewCategory: false, newCategoryName: "",
+          price: "", desc: "", imageUrl: "icon-192.png", previewUrl: "",
+          requiresFlavor: false, flavorCount: 0, photoFile: null, saving: false, error: ""
         },
         storeOpen: true,
         closedMessage: "We are closed for now",
@@ -540,17 +565,9 @@
         pickedFlavors: [],
         checkoutOpen: false,
         checkoutForm: {
-          orderType: "pickup",
-          customerName: "",
-          phone: "",
-          deliveryLocation: "Maasin",
-          deliveryAddress: "",
-          paymentMethod: "cash",
-          cashTenderAmount: "",
-          paymentReference: "",
-          notes: "",
-          proofFile: null,
-          proofPreviewUrl: ""
+          orderType: "pickup", customerName: "", phone: "", deliveryLocation: "Maasin",
+          deliveryAddress: "", paymentMethod: "cash", cashTenderAmount: "", paymentReference: "",
+          notes: "", proofFile: null, proofPreviewUrl: ""
         },
         submittingOrder: false,
         checkoutError: "",
@@ -722,16 +739,10 @@
           const { data, error } = await supabaseClient.rpc("public_menu_catalog");
           if (error || !Array.isArray(data) || data.length === 0) return;
           const dbItems = data.map((row) => ({
-            sku: row.sku,
-            name: row.name,
-            category: row.category || "Burger w/ Fries",
-            price: Number(row.price) || 0,
-            desc: row.description || "",
-            image_url: row.image_url || "icon-192.png",
-            requires_flavor: Boolean(row.requires_flavor),
-            flavor_count: Number(row.flavor_count) || 0,
-            available: row.available !== false,
-            stock_qty: null
+            sku: row.sku, name: row.name, category: row.category || "Burger w/ Fries",
+            price: Number(row.price) || 0, desc: row.description || "",
+            image_url: row.image_url || "icon-192.png", requires_flavor: Boolean(row.requires_flavor),
+            flavor_count: Number(row.flavor_count) || 0, available: row.available !== false, stock_qty: null
           }));
           const dbSkus = new Set(dbItems.map((i) => i.sku));
           const extras = state.menu.filter((m) => !dbSkus.has(m.sku));
@@ -1381,8 +1392,7 @@
         const parsedFee = draftVal !== undefined && draftVal !== "" ? Number(draftVal) : Number(order.delivery_fee ?? order.delivery_fee_estimate ?? 0);
         try {
           const { error } = await supabaseClient.rpc("staff_decide_order", {
-            p_order_number: String(order.order_number),
-            p_accept: accept,
+            p_order_number: String(order.order_number), p_accept: accept,
             p_delivery_fee: String(order.order_type || "").toLowerCase() === "delivery" ? parsedFee : 0,
             p_items_available: accept
           });
@@ -1390,9 +1400,7 @@
           if (!accept) {
             try {
               await supabaseClient.rpc("staff_set_order_status", {
-                p_order_number: String(order.order_number),
-                p_status: "Cancelled",
-                p_cash_collected: false
+                p_order_number: String(order.order_number), p_status: "Cancelled", p_cash_collected: false
               });
             } catch (_e) {}
           }
@@ -1418,15 +1426,13 @@
         const workflowMap = { confirmed: "Confirmed", preparing: "Preparing", ready: "Ready", completed: "Delivered", cancelled: "Cancelled" };
         try {
           const { error } = await supabaseClient.rpc("staff_set_order_status", {
-            p_order_number: String(order.order_number),
-            p_status: workflowMap[nextStatus] || nextStatus,
+            p_order_number: String(order.order_number), p_status: workflowMap[nextStatus] || nextStatus,
             p_cash_collected: nextStatus === "completed" && String(order.payment_method || "").toLowerCase() === "cash"
           });
           if (error) throw error;
           await loadStaffOrders();
           setToast(nextStatus === "ready" && String(order.order_type || "").toLowerCase() === "delivery"
-            ? "Sent to Rider Portal!"
-            : `Order updated to ${nextStatus}.`);
+            ? "Sent to Rider Portal!" : `Order updated to ${nextStatus}.`);
         } catch (err) { setToast("Status update failed: " + err.message); }
       }
 
@@ -1810,8 +1816,13 @@
 
               <div class="bg-[#fbf7f0] rounded-xl p-3 border border-amber-900/10 text-xs space-y-1 text-stone-700">
                 ${items.length > 0
-                  ? items.map((it) => `<div class="flex justify-between gap-2"><span>${it.quantity || 1}x ${escapeHtml(it.product_name || it.name || "")}${it.flavor ? ` (${escapeHtml(it.flavor)})` : ""}</span><span class="font-semibold shrink-0">${formatPeso(it.subtotal ?? (it.unit_price || 0) * (it.quantity || 1))}</span></div>`).join("")
-                  : `<div class="text-stone-600">${escapeHtml(ord.summary || "Items recorded on order")}</div>`}
+                  ? items.map((it) => {
+                    const qty = Number(it.quantity || 1);
+                    const label = it.name || it.product_name || it.sku || "Item";
+                    const lineSub = it.subtotal ?? ((Number(it.unit_price) || 0) * qty);
+                    return `<div class="flex justify-between gap-2"><span>${qty}x ${escapeHtml(label)}${it.flavor ? ` (${escapeHtml(it.flavor)})` : ""}</span><span class="font-semibold shrink-0">${lineSub > 0 ? formatPeso(lineSub) : "Included"}</span></div>`;
+                  }).join("")
+                  : `<div class="text-stone-600">${escapeHtml(ord.summary || ord.notes || "Items recorded on order")}</div>`}
                 <div class="pt-1.5 border-t border-amber-900/10 flex justify-between font-bold text-[#1f1914]"><span>Food Subtotal</span><span>${formatPeso(subtotal)}</span></div>
                 <div class="flex justify-between text-amber-800 font-bold">
                   <span>Final Total</span>
@@ -2200,7 +2211,7 @@
     (function () {
       if (!("serviceWorker" in navigator)) return;
 
-      const SW_VERSION = "2026-12-23-9"; // match sw.js
+      const SW_VERSION = "2026-12-23-10"; // match sw.js
       const updateBanner = document.getElementById("thc-update-banner");
       const updateNowBtn = document.getElementById("thc-update-now-btn");
 
