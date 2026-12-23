@@ -1182,6 +1182,22 @@
         setToast("Added " + item.name + (flavorString ? " (" + flavorString + ")" : ""));
       }
 
+      function updateCartQty(cartKey, delta) {
+        const idx = state.cart.findIndex((c) => c.cartKey === cartKey);
+        if (idx === -1) return;
+        const nextQty = Number(state.cart[idx].quantity || 1) + delta;
+        if (nextQty <= 0) state.cart.splice(idx, 1);
+        else state.cart[idx] = { ...state.cart[idx], quantity: Math.min(99, nextQty) };
+        if (state.cart.length === 0) state.checkoutOpen = false;
+        render();
+      }
+
+      function removeCartItem(cartKey) {
+        state.cart = state.cart.filter((c) => c.cartKey !== cartKey);
+        if (state.cart.length === 0) state.checkoutOpen = false;
+        render();
+      }
+
       function getCartSubtotal() {
         return state.cart.reduce((sum, item) => sum + Number(item.price) * Number(item.quantity), 0);
       }
@@ -1925,10 +1941,59 @@
         return `
           <div class="fixed inset-0 z-40 bg-stone-950/65 overflow-y-auto p-3 flex justify-center items-start scroll-smooth-ios">
             <form id="form-customer-checkout" class="w-full max-w-lg rounded-2xl bg-white border border-amber-500/40 p-5 space-y-4 my-4 shadow-xl">
-              <div class="flex items-center justify-between">
-                <h2 class="text-lg font-extrabold text-[#1f1914]">Checkout</h2>
+              <div class="flex items-center justify-between border-b border-amber-900/10 pb-3">
+                <div>
+                  <div class="text-[11px] uppercase tracking-wider font-extrabold text-amber-800">Your Basket</div>
+                  <h2 class="text-lg font-extrabold text-[#1f1914]">Checkout — THC Burger Project PH</h2>
+                </div>
                 <button type="button" id="btn-close-checkout" class="tap-target px-3 rounded-lg bg-[#f6efe2] text-xs font-bold text-stone-700">Close</button>
               </div>
+
+              <div class="rounded-2xl bg-[#fbf7f0] border border-amber-900/15 p-3.5 space-y-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-extrabold uppercase text-amber-900">Order Summary</span>
+                  <button type="button" id="btn-add-more-items" class="text-xs font-extrabold text-emerald-700 underline">+ Add more items</button>
+                </div>
+
+                <div class="divide-y divide-amber-900/10">
+                  ${state.cart.map((c) => {
+                    const lineTotal = Number(c.price) * Number(c.quantity);
+                    return `
+                      <div class="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3">
+                        <div class="flex items-start gap-2.5 min-w-0">
+                          <div class="flex items-center rounded-lg bg-white border border-amber-900/20 overflow-hidden shrink-0">
+                            <button type="button" data-cart-key="${escapeHtml(c.cartKey)}" data-delta="-1" class="btn-cart-qty w-7 h-7 text-xs font-extrabold text-stone-700 hover:bg-amber-100">−</button>
+                            <span class="px-2 text-xs font-extrabold text-[#1f1914]">${escapeHtml(c.quantity)}</span>
+                            <button type="button" data-cart-key="${escapeHtml(c.cartKey)}" data-delta="1" class="btn-cart-qty w-7 h-7 text-xs font-extrabold text-stone-700 hover:bg-amber-100">+</button>
+                          </div>
+                          <div class="min-w-0">
+                            <div class="text-sm font-bold text-[#1f1914] leading-snug">${escapeHtml(c.name)}</div>
+                            ${c.flavor ? `<div class="text-[11px] text-amber-800 font-semibold">Flavor: ${escapeHtml(c.flavor)}</div>` : ""}
+                            <button type="button" data-remove-key="${escapeHtml(c.cartKey)}" class="btn-remove-item text-[11px] text-rose-700 font-semibold mt-0.5">Remove</button>
+                          </div>
+                        </div>
+                        <div class="text-sm font-extrabold text-[#1f1914] shrink-0">${formatPeso(lineTotal)}</div>
+                      </div>
+                    `;
+                  }).join("")}
+                </div>
+
+                <div class="border-t border-amber-900/15 pt-2.5 space-y-1 text-xs">
+                  <div class="flex justify-between text-stone-600">
+                    <span>Subtotal</span>
+                    <span class="font-bold text-[#1f1914]">${formatPeso(subtotal)}</span>
+                  </div>
+                  <div class="flex justify-between text-stone-600">
+                    <span>${isDelivery ? `Delivery Fee (${escapeHtml(f.deliveryLocation)})` : "Pickup Fee"}</span>
+                    <span class="font-bold text-[#1f1914]">${isDelivery ? formatPeso(estFee) : "₱0"}</span>
+                  </div>
+                  <div class="flex justify-between items-baseline pt-1.5 border-t border-amber-900/15 text-base font-extrabold text-[#1f1914]">
+                    <span>Total</span>
+                    <span class="text-emerald-700 text-lg">${formatPeso(estimatedTotal)}</span>
+                  </div>
+                </div>
+              </div>
+
               <div class="grid grid-cols-2 gap-2">
                 <button type="button" data-order-type="pickup" class="btn-order-type tap-target rounded-xl text-xs font-extrabold border ${!isDelivery ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-[#fbf7f0] text-stone-700 border-amber-900/15"}">Pickup</button>
                 <button type="button" data-order-type="delivery" class="btn-order-type tap-target rounded-xl text-xs font-extrabold border ${isDelivery ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-[#fbf7f0] text-stone-700 border-amber-900/15"}">Delivery</button>
@@ -1939,7 +2004,7 @@
                 <select id="select-delivery-loc" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3 text-sm text-[#1f1914]">
                   ${DELIVERY_LOCATIONS.map((l) => `<option value="${escapeHtml(l.name)}" ${f.deliveryLocation === l.name ? "selected" : ""}>${escapeHtml(l.name)} (Est. ${formatPeso(l.fee)})</option>`).join("")}
                 </select>
-                <input id="input-delivery-addr" type="text" value="${escapeHtml(f.deliveryAddress)}" placeholder="Delivery Address *" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
+                <input id="input-delivery-addr" type="text" value="${escapeHtml(f.deliveryAddress)}" placeholder="Street / Purok / Landmark *" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
               ` : ""}
               <div class="grid grid-cols-3 gap-2">
                 ${["cash", "gcash", "maribank"].map((pm) => {
@@ -1948,29 +2013,35 @@
                 }).join("")}
               </div>
               ${isCash ? `
-                <div class="space-y-2 bg-[#fbf7f0] border border-amber-900/15 p-3 rounded-xl">
-                  <label for="input-cash-tender" class="block text-xs font-extrabold text-amber-900">Cash Amount to Pay (₱) — optional for exact cash</label>
-                  <input id="input-cash-tender" type="number" min="0" step="1" value="${escapeHtml(f.cashTenderAmount)}" placeholder="e.g. 500 or 1000" class="tap-target w-full rounded-xl bg-white border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
+                <div class="space-y-2 bg-[#fbf7f0] border border-amber-900/15 p-3.5 rounded-xl">
+                  <div class="flex items-center justify-between gap-2">
+                    <label for="input-cash-tender" class="text-xs font-extrabold text-amber-900">Cash on Hand (₱)</label>
+                    <div class="flex gap-1.5">
+                      <button type="button" data-tender-preset="exact" class="btn-tender-preset px-2.5 py-1 rounded-lg bg-white border border-amber-900/20 text-[11px] font-bold text-stone-700">Exact</button>
+                      <button type="button" data-tender-preset="500" class="btn-tender-preset px-2.5 py-1 rounded-lg bg-white border border-amber-900/20 text-[11px] font-bold text-stone-700">₱500</button>
+                      <button type="button" data-tender-preset="1000" class="btn-tender-preset px-2.5 py-1 rounded-lg bg-white border border-amber-900/20 text-[11px] font-bold text-stone-700">₱1,000</button>
+                    </div>
+                  </div>
+                  <input id="input-cash-tender" type="number" min="0" step="1" value="${escapeHtml(f.cashTenderAmount)}" placeholder="Leave blank for exact cash" class="tap-target w-full rounded-xl bg-white border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
                   <div class="text-xs flex justify-between font-bold text-stone-700">
-                    <span>Est. Total: ${formatPeso(estimatedTotal)}</span>
-                    <span class="${hasTender && tenderNum < estimatedTotal ? "text-rose-700" : "text-emerald-700"}">${hasTender ? (tenderNum < estimatedTotal ? "Insufficient cash" : `Est. Change: ${formatPeso(estChange)}`) : "Exact cash"}</span>
+                    <span>Order Total: ${formatPeso(estimatedTotal)}</span>
+                    <span class="${hasTender && tenderNum < estimatedTotal ? "text-rose-700" : "text-emerald-700"}">${hasTender ? (tenderNum < estimatedTotal ? "Not enough cash" : `Est. Change: ${formatPeso(estChange)}`) : "Exact cash"}</span>
                   </div>
                 </div>
               ` : ""}
               ${isElectronic ? `
-                <div class="space-y-2 bg-[#fbf7f0] border border-amber-900/15 p-3 rounded-xl">
+                <div class="space-y-2 bg-[#fbf7f0] border border-amber-900/15 p-3.5 rounded-xl">
                   ${activePmObj.qr_url ? `<img src="${escapeHtml(activePmObj.qr_url)}" class="max-h-56 mx-auto rounded-lg bg-white p-2 border border-amber-900/10" />` : ""}
                   <input id="input-pay-proof" type="file" accept="image/*" class="block w-full text-xs text-stone-600" />
                   <input id="input-pay-ref" type="text" value="${escapeHtml(f.paymentReference)}" placeholder="Reference Number *" class="tap-target w-full rounded-xl bg-white border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
                 </div>
               ` : ""}
-              <input id="input-order-notes" type="text" value="${escapeHtml(f.notes)}" placeholder="Other instructions / notes (optional)" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
-              <div class="text-xs flex justify-between font-bold text-amber-800">
-                <span>Subtotal: ${formatPeso(subtotal)}</span>
-                <span>${isDelivery ? `Est. Fee: ${formatPeso(estFee)}` : "Pickup: ₱0"}</span>
-              </div>
+              <input id="input-order-notes" type="text" value="${escapeHtml(f.notes)}" placeholder="Rider notes / gate or landmark (optional)" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
               ${state.checkoutError ? `<p class="text-xs text-rose-700 font-semibold">${escapeHtml(state.checkoutError)}</p>` : ""}
-              <button type="submit" ${state.submittingOrder ? "disabled" : ""} class="tap-target w-full rounded-xl bg-amber-500 text-[#1f1914] font-extrabold text-sm">${state.submittingOrder ? "Submitting..." : "Place Order"}</button>
+              <button type="submit" ${state.submittingOrder ? "disabled" : ""} class="tap-target w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm flex items-center justify-between px-5 shadow-sm">
+                <span>${state.submittingOrder ? "Placing Order..." : "Place Order"}</span>
+                <span>${formatPeso(estimatedTotal)}</span>
+              </button>
             </form>
           </div>
         `;
@@ -1996,6 +2067,15 @@
         if ($("btn-confirm-flavor")) $("btn-confirm-flavor").onclick = () => addToCart(state.flavorModalItem, state.pickedFlavors);
         if ($("btn-open-checkout")) $("btn-open-checkout").onclick = () => { state.checkoutOpen = true; render(); };
         if ($("btn-close-checkout")) $("btn-close-checkout").onclick = () => { clearProofPreview(); state.checkoutOpen = false; render(); };
+        if ($("btn-add-more-items")) $("btn-add-more-items").onclick = () => { state.checkoutOpen = false; render(); };
+        document.querySelectorAll(".btn-cart-qty").forEach((b) => b.onclick = () => updateCartQty(b.dataset.cartKey, Number(b.dataset.delta || 0)));
+        document.querySelectorAll(".btn-remove-item").forEach((b) => b.onclick = () => removeCartItem(b.dataset.removeKey));
+        document.querySelectorAll(".btn-tender-preset").forEach((b) => b.onclick = () => {
+          const preset = b.dataset.tenderPreset;
+          const totalNow = getCartSubtotal() + getEstimatedDeliveryFee();
+          state.checkoutForm.cashTenderAmount = preset === "exact" ? "" : String(Math.max(Number(preset), totalNow));
+          render();
+        });
         document.querySelectorAll(".btn-order-type").forEach((b) => b.onclick = () => { state.checkoutForm.orderType = b.dataset.orderType; render(); });
         document.querySelectorAll(".btn-pay-method").forEach((b) => b.onclick = () => { state.checkoutForm.paymentMethod = b.dataset.payMethod; render(); });
         if ($("form-customer-checkout")) {
@@ -2101,7 +2181,7 @@
     (function () {
       if (!("serviceWorker" in navigator)) return;
 
-      const SW_VERSION = "2026-12-23-6"; // match sw.js
+      const SW_VERSION = "2026-12-23-7"; // match sw.js
       const updateBanner = document.getElementById("thc-update-banner");
       const updateNowBtn = document.getElementById("thc-update-now-btn");
 
