@@ -410,6 +410,8 @@
           ? `${paymentLabel(order.payment_method).toUpperCase()} (${order.payment_status || "unpaid"})`
           : "CASH";
 
+        const refLine = order.payment_reference ? `REF #: ${order.payment_reference}` : "";
+
         const notes = String(
           order.notes ?? order.customer_notes ?? order.instructions ?? order.other_instructions ?? ""
         ).trim();
@@ -428,6 +430,7 @@
           `CASH AMOUNT: ${formatPeso(computedTotal)} [${payLabel}]`
         ];
 
+        if (refLine) lines.push(refLine);
         if (changeLine) lines.push(changeLine);
         if (notes) lines.push(`NOTES / INSTRUCTIONS: ${notes}`);
 
@@ -1293,6 +1296,7 @@
           const receipt = {
             order_number: orderNumber, tracking_code: trackingCode, tracking_token: trackingToken,
             created_at: new Date().toISOString(), order_type: form.orderType, payment_method: selectedMethod,
+            payment_reference: isElectronicMethod(selectedMethod) ? form.paymentReference.trim() : "",
             payment_proof_path: uploadedProofPath, payment_proof_url: uploadedProofUrl,
             food_subtotal: row?.food_subtotal ?? subtotal, delivery_fee_estimate: row?.delivery_fee ?? estFee,
             notes: combinedNotes || "",
@@ -1360,6 +1364,7 @@
         destroyInspectorMap();
         destroyCustomerMap();
         clearMenuDraftPreview();
+        clearProofPreview();
         if (staffPollTimer) { clearInterval(staffPollTimer); staffPollTimer = null; }
         if (trackingPollTimer) { clearInterval(trackingPollTimer); trackingPollTimer = null; }
         if (supabaseClient && state.entryPortal === "cashier") {
@@ -1772,9 +1777,12 @@
           const isCash = String(ord.payment_method || "").toLowerCase() === "cash";
           const items = extractOrderItems(ord);
           const subtotal = Number(ord.food_subtotal ?? ord.total_amount ?? 0);
+          const locFee = isDelivery
+            ? (DELIVERY_LOCATIONS.find((l) => String(l.name).toLowerCase() === String(ord.delivery_location || "").toLowerCase())?.fee ?? 0)
+            : 0;
           const feeVal = state.feeDrafts[ord.order_number] !== undefined
             ? state.feeDrafts[ord.order_number]
-            : (ord.delivery_fee ?? ord.delivery_fee_estimate ?? "");
+            : (ord.delivery_fee ?? ord.delivery_fee_estimate ?? (isDelivery ? locFee : ""));
           const effectiveFee = isDelivery ? Number(feeVal || 0) : 0;
           const finalTotal = ord.delivery_fee_confirmed && ord.final_total !== null && ord.final_total !== undefined
             ? Number(ord.final_total)
@@ -1822,12 +1830,14 @@
                   <span>Method: <strong class="text-amber-900">${escapeHtml(paymentLabel(ord.payment_method))}</strong> • <strong class="${paid ? "text-emerald-700" : "text-amber-800"}">${paid ? "PAID" : "UNPAID"}</strong></span>
                   ${!paid ? `<button type="button" data-mark-paid-order="${escapeHtml(ord.order_number)}" class="btn-mark-paid tap-target px-3 rounded-lg bg-emerald-600 text-white font-extrabold">✓ Mark Paid</button>` : `<span class="text-emerald-700 font-bold">Verified</span>`}
                 </div>
+                ${ord.payment_reference ? `<div class="text-xs font-bold text-stone-700">Ref #: <span class="text-amber-900 select-all">${escapeHtml(ord.payment_reference)}</span></div>` : ""}
                 ${proofUrl ? `
-                  <a href="${escapeHtml(proofUrl)}" target="_blank" rel="noopener noreferrer" class="block">
+                  <a href="${escapeHtml(proofUrl)}" target="_blank" rel="noopener noreferrer" class="block space-y-1">
                     <img src="${escapeHtml(proofUrl)}" loading="lazy" alt="Payment proof" class="w-full max-h-52 rounded-lg bg-stone-100 border border-amber-900/15 object-contain"
-                      onerror="this.parentElement.innerHTML='<span class=\\'text-rose-700\\'>Could not load image preview — tap Open Full Image</span>'" />
+                      onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'text-rose-700 font-semibold',textContent:'Could not load preview — tap link above'}));" />
+                    <span class="inline-block text-[11px] font-bold text-sky-700 underline">Open Full Image</span>
                   </a>
-                ` : ""}
+                ` : (isElectronicMethod(ord.payment_method) ? `<div class="text-[11px] text-rose-700 font-semibold">No proof image attached yet</div>` : "")}
               </div>
 
               <div class="flex flex-wrap items-center gap-2 text-xs">
@@ -2033,6 +2043,7 @@
                 <div class="space-y-2 bg-[#fbf7f0] border border-amber-900/15 p-3.5 rounded-xl">
                   ${activePmObj.qr_url ? `<img src="${escapeHtml(activePmObj.qr_url)}" class="max-h-56 mx-auto rounded-lg bg-white p-2 border border-amber-900/10" />` : ""}
                   <input id="input-pay-proof" type="file" accept="image/*" class="block w-full text-xs text-stone-600" />
+                  ${f.proofPreviewUrl ? `<img src="${escapeHtml(f.proofPreviewUrl)}" alt="Selected receipt preview" class="max-h-40 mx-auto rounded-lg bg-white p-1.5 border border-emerald-300 object-contain" />` : ""}
                   <input id="input-pay-ref" type="text" value="${escapeHtml(f.paymentReference)}" placeholder="Reference Number *" class="tap-target w-full rounded-xl bg-white border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
                 </div>
               ` : ""}
@@ -2090,7 +2101,15 @@
             if (e.target && e.target.id === "input-cash-tender") render();
           };
           $("form-customer-checkout").onchange = (e) => {
-            if (e.target.id === "input-pay-proof") state.checkoutForm.proofFile = e.target.files?.[0] || null;
+            if (e.target.id === "input-pay-proof") {
+              const file = e.target.files?.[0] || null;
+              if (state.checkoutForm.proofPreviewUrl) {
+                try { URL.revokeObjectURL(state.checkoutForm.proofPreviewUrl); } catch (_e) {}
+              }
+              state.checkoutForm.proofFile = file;
+              state.checkoutForm.proofPreviewUrl = file ? URL.createObjectURL(file) : "";
+              render();
+            }
             if (e.target.id === "select-delivery-loc") { state.checkoutForm.deliveryLocation = e.target.value; render(); }
           };
           $("form-customer-checkout").onsubmit = handleCustomerCheckoutSubmit;
@@ -2181,7 +2200,7 @@
     (function () {
       if (!("serviceWorker" in navigator)) return;
 
-      const SW_VERSION = "2026-12-23-7"; // match sw.js
+      const SW_VERSION = "2026-12-23-8"; // match sw.js
       const updateBanner = document.getElementById("thc-update-banner");
       const updateNowBtn = document.getElementById("thc-update-now-btn");
 
