@@ -75,17 +75,10 @@
 <body class="bg-[#fbf7f0] text-[#1f1914]">
   <div id="app"></div>
 
-  <div id="thc-install-banner" style="display:none;" class="fixed top-2 right-2 z-50">
-    <button id="thc-install-btn" type="button"
-      class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1f1914] font-extrabold text-xs shadow-md border border-amber-600/30">
-      Install App
-    </button>
-  </div>
-
   <div id="thc-ios-modal" style="display:none;" class="fixed inset-0 z-50 bg-stone-950/60 flex items-end sm:items-center justify-center p-4">
     <div class="w-full max-w-sm rounded-2xl bg-white border border-amber-500/40 p-5 space-y-3 text-sm text-stone-700 shadow-xl">
       <div class="flex items-center justify-between">
-        <h3 class="font-extrabold text-stone-900 text-base">Install THC Delivery on iPhone</h3>
+        <h3 class="font-extrabold text-stone-900 text-base">Install THC Delivery on your Phone</h3>
         <button id="thc-ios-close" type="button" class="px-2.5 py-1 rounded-lg bg-[#f6efe2] text-xs font-bold text-stone-700">Close</button>
       </div>
       <ol class="list-decimal list-inside space-y-1.5 text-xs text-stone-600">
@@ -358,7 +351,7 @@
 
       function extractOrderItems(order) {
         if (!order) return [];
-        const sources = [order.items, order.order_items];
+        const sources = [order.items, order.order_items, order.items_json, order.cart_items];
         for (const src of sources) {
           if (Array.isArray(src) && src.length > 0) {
             const mapped = src.map(normalizeItemRow).filter(Boolean);
@@ -377,7 +370,7 @@
         const localMatch = (state.customerOrders || []).find(
           (o) => String(o.order_number) === String(order.order_number) && o.summary
         );
-        const summaryText = String(order.summary || localMatch?.summary || "").trim();
+        const summaryText = String(order.summary || order.order_summary || localMatch?.summary || "").trim();
         if (summaryText) {
           return summaryText.split(",").map((part) => normalizeItemRow(part.trim())).filter(Boolean);
         }
@@ -1555,12 +1548,17 @@
                   <h1 class="text-lg font-extrabold tracking-tight text-[#1f1914]">${escapeHtml(portalTitle)}</h1>
                 </div>
               </div>
-              ${!isCustomerPortal && state.staffSession ? `
+              ${!isCustomerPortal ? `
                 <div class="flex items-center gap-2">
-                  <button id="btn-staff-refresh" class="tap-target px-3 rounded-lg bg-white border border-amber-900/15 text-xs font-bold text-stone-700">Refresh</button>
-                  <button id="btn-staff-logout" class="tap-target px-3 rounded-lg bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700">Sign Out</button>
+                  <button type="button" id="btn-header-install" class="thc-install-trigger tap-target px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#1f1914] text-xs font-extrabold shadow-sm border border-amber-600/30" style="display:none;">Install App</button>
+                  ${state.staffSession ? `
+                    <button id="btn-staff-refresh" class="tap-target px-3 rounded-lg bg-white border border-amber-900/15 text-xs font-bold text-stone-700">Refresh</button>
+                    <button id="btn-staff-logout" class="tap-target px-3 rounded-lg bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700">Sign Out</button>
+                  ` : ""}
                 </div>
-              ` : ""}
+              ` : `
+                <button type="button" id="btn-header-install" class="thc-install-trigger tap-target px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#1f1914] text-xs font-extrabold shadow-sm border border-amber-600/30" style="display:none;">Install App</button>
+              `}
             </div>
             ${isCustomerPortal ? `
               <div class="max-w-3xl mx-auto px-4 pb-2.5 flex gap-2">
@@ -2339,7 +2337,7 @@
     (function () {
       if (!("serviceWorker" in navigator)) return;
 
-      const SW_VERSION = "2026-12-23-11"; // match sw.js
+      const SW_VERSION = "2026-12-24-01"; // match sw.js
       const updateBanner = document.getElementById("thc-update-banner");
       const updateNowBtn = document.getElementById("thc-update-now-btn");
 
@@ -2392,49 +2390,73 @@
 
   <script>
     (function () {
-      const installBanner = document.getElementById("thc-install-banner");
-      const installBtn = document.getElementById("thc-install-btn");
       const iosModal = document.getElementById("thc-ios-modal");
       const iosCloseBtn = document.getElementById("thc-ios-close");
+      const page = (new URLSearchParams(window.location.search).get("page") || "").toLowerCase();
+      const portalNames = {
+        cashier: "THC Cashier",
+        rider: "THC Rider",
+        manager: "THC Manager"
+      };
+      const appTitle = portalNames[page] || "THC Delivery";
 
-      if (!installBanner || !installBtn) return;
+      if (iosModal) {
+        const heading = iosModal.querySelector("h3");
+        if (heading) heading.textContent = `Install ${appTitle} on your Phone`;
+      }
 
-      const ua = navigator.userAgent || "";
-      const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-      const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
-
-      if (isStandalone) { installBanner.style.display = "none"; return; }
+      const isStandalone =
+        window.matchMedia("(display-mode: standalone)").matches ||
+        window.navigator.standalone === true;
 
       let deferredPrompt = null;
-      if (isIos) installBanner.style.display = "block";
 
-      window.addEventListener("beforeinstallprompt", (event) => {
-        event.preventDefault();
-        deferredPrompt = event;
-        installBanner.style.display = "block";
-      });
+      function syncInstallButtons() {
+        document.querySelectorAll(".thc-install-trigger").forEach((btn) => {
+          btn.style.display = isStandalone ? "none" : "inline-flex";
+          btn.style.alignItems = "center";
+        });
+      }
 
-      installBtn.addEventListener("click", async () => {
+      document.addEventListener("click", async (event) => {
+        const btn = event.target.closest(".thc-install-trigger");
+        if (!btn) return;
         if (deferredPrompt) {
           deferredPrompt.prompt();
           await deferredPrompt.userChoice.catch(() => {});
           deferredPrompt = null;
-          installBanner.style.display = "none";
+          syncInstallButtons();
           return;
         }
-        if (isIos && iosModal) iosModal.style.display = "flex";
+        if (iosModal) iosModal.style.display = "flex";
+      });
+
+      window.addEventListener("beforeinstallprompt", (event) => {
+        event.preventDefault();
+        deferredPrompt = event;
+        syncInstallButtons();
+      });
+
+      window.addEventListener("appinstalled", () => {
+        deferredPrompt = null;
+        document.querySelectorAll(".thc-install-trigger").forEach((btn) => {
+          btn.style.display = "none";
+        });
+        if (iosModal) iosModal.style.display = "none";
       });
 
       if (iosCloseBtn && iosModal) {
         iosCloseBtn.addEventListener("click", () => { iosModal.style.display = "none"; });
-        iosModal.addEventListener("click", (event) => { if (event.target === iosModal) iosModal.style.display = "none"; });
+        iosModal.addEventListener("click", (event) => {
+          if (event.target === iosModal) iosModal.style.display = "none";
+        });
       }
 
-      window.addEventListener("appinstalled", () => {
-        deferredPrompt = null;
-        installBanner.style.display = "none";
-        if (iosModal) iosModal.style.display = "none";
-      });
+      const observer = new MutationObserver(syncInstallButtons);
+      const appRoot = document.getElementById("app");
+      if (appRoot) observer.observe(appRoot, { childList: true });
+
+      syncInstallButtons();
     })();
   </script>
 </body>
