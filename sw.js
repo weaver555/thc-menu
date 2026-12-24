@@ -1,5 +1,5 @@
-// build: 2026-12-23-10  <-- bump on every small release
-const APP_VERSION = "thc-menu-2026-12-23-10";
+// build: 2026-12-23-11  <-- bump on every small release
+const APP_VERSION = "thc-menu-2026-12-23-11";
 const CACHE_NAME = `thc-portals-${APP_VERSION}`;
 
 const CORE_ASSETS = [
