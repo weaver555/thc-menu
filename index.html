@@ -117,6 +117,7 @@
         SB_URL: "thc_sb_url",
         SB_KEY: "thc_sb_anon_key",
         MESSENGER_URL: "thc_messenger_url",
+        SMS_WEBHOOK_URL: "thc_sms_webhook_url",
         FLAVORS: "thc_wing_flavor_availability",
         LOYVERSE_COPIED: "thc_loyverse_copied"
       };
@@ -331,6 +332,15 @@
             const parsed = JSON.parse(trimmed);
             if (parsed && typeof parsed === "object") return normalizeItemRow(parsed);
           } catch (_e) {}
+          const m = trimmed.match(/^(\d+)\s*x\s+(.+?)(?:\s*\[([^\]]+)\])?$/i);
+          if (m) {
+            const qty = Number(m[1]) || 1;
+            const name = m[2].trim();
+            const flavor = (m[3] || "").trim();
+            const menuMatch = state.menu.find((x) => x.name.toLowerCase() === name.toLowerCase());
+            const unitPrice = Number(menuMatch?.price || 0);
+            return { sku: menuMatch?.sku || "", name, product_name: name, flavor, quantity: qty, unit_price: unitPrice, subtotal: unitPrice * qty };
+          }
           return { name: trimmed, product_name: trimmed, quantity: 1, unit_price: 0, subtotal: 0 };
         }
         if (typeof raw !== "object") return null;
@@ -351,16 +361,25 @@
         const sources = [order.items, order.order_items];
         for (const src of sources) {
           if (Array.isArray(src) && src.length > 0) {
-            return src.map(normalizeItemRow).filter(Boolean);
+            const mapped = src.map(normalizeItemRow).filter(Boolean);
+            if (mapped.length > 0) return mapped;
           }
           if (typeof src === "string" && src.trim()) {
             try {
               const parsed = JSON.parse(src);
               if (Array.isArray(parsed) && parsed.length > 0) {
-                return parsed.map(normalizeItemRow).filter(Boolean);
+                const mapped = parsed.map(normalizeItemRow).filter(Boolean);
+                if (mapped.length > 0) return mapped;
               }
             } catch (_e) {}
           }
+        }
+        const localMatch = (state.customerOrders || []).find(
+          (o) => String(o.order_number) === String(order.order_number) && o.summary
+        );
+        const summaryText = String(order.summary || localMatch?.summary || "").trim();
+        if (summaryText) {
+          return summaryText.split(",").map((part) => normalizeItemRow(part.trim())).filter(Boolean);
         }
         return [];
       }
@@ -369,6 +388,49 @@
         const raw = String(order?.notes ?? order?.customer_notes ?? order?.instructions ?? "");
         const match = raw.match(/CASH TENDER:\s*₱?\s*([0-9,]+(?:\.[0-9]+)?)/i);
         return match ? Number(match[1].replace(/,/g, "")) : null;
+      }
+
+      function normalizePhPhone(phone) {
+        const digits = String(phone || "").replace(/[^\d+]/g, "");
+        if (digits.startsWith("+63")) return digits;
+        if (digits.startsWith("63")) return "+" + digits;
+        if (digits.startsWith("09")) return "+63" + digits.slice(1);
+        return digits;
+      }
+
+      function buildRiderSmsMessage(order) {
+        const name = order.customer_name || "Customer";
+        const ordNum = order.order_number || "";
+        const total = order.final_total !== null && order.final_total !== undefined
+          ? Number(order.final_total)
+          : Number(order.food_subtotal ?? order.total_amount ?? 0) +
+            (String(order.order_type || "").toLowerCase() === "delivery"
+              ? Number(order.delivery_fee ?? order.delivery_fee_estimate ?? 0)
+              : 0);
+        const pay = `${paymentLabel(order.payment_method)} (${isOrderPaid(order) ? "PAID" : "UNPAID"})`;
+        return `THC Burger Project PH: Hi ${name}, your rider is ON THE WAY for Order #${ordNum}. Total: ${formatPeso(total)} [${pay}]. Please keep your line open.`;
+      }
+
+      function triggerRiderSmsAlert(order) {
+        const phone = normalizePhPhone(order.phone);
+        const msg = buildRiderSmsMessage(order);
+        state.lastRiderSms = { orderNumber: String(order.order_number), phone: order.phone || "", message: msg };
+
+        const webhook = String(state.smsWebhookUrl || "").trim();
+        if (webhook && /^https?:\/\//i.test(webhook)) {
+          fetch(webhook, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ order_number: order.order_number, phone, message: msg })
+          }).catch(() => {});
+        }
+
+        if (phone) {
+          const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent || "");
+          const sep = isIos ? "&" : "?";
+          const smsUri = `sms:${encodeURIComponent(phone)}${sep}body=${encodeURIComponent(msg)}`;
+          try { window.location.href = smsUri; } catch (_e) {}
+        }
       }
 
       async function compressMenuPhoto(file, maxWidth = 900, quality = 0.78) {
@@ -581,6 +643,8 @@
         sbUrl: safeGetStorage(STORAGE_KEYS.SB_URL) || DEFAULT_SB_URL,
         sbAnonKey: safeGetStorage(STORAGE_KEYS.SB_KEY) || DEFAULT_SB_KEY,
         messengerUrl: safeGetStorage(STORAGE_KEYS.MESSENGER_URL) || DEFAULT_MESSENGER_URL,
+        smsWebhookUrl: safeGetStorage(STORAGE_KEYS.SMS_WEBHOOK_URL) || "",
+        lastRiderSms: null,
         liveMode: false,
         staffSession: null,
         staffRole: null,
@@ -1063,6 +1127,7 @@
       }
 
       async function riderAction(order, nextRiderStatus) {
+        if (!order) return;
         const ordNum = String(order.order_number);
         let freshCoords = state.riderLastCoords;
         try {
@@ -1070,7 +1135,10 @@
           freshCoords = [pos.coords.latitude, pos.coords.longitude];
           state.riderLastCoords = freshCoords;
         } catch (_e) {}
-        if (nextRiderStatus === "on_the_way") startRiderGpsTracking(ordNum);
+        if (nextRiderStatus === "on_the_way") {
+          startRiderGpsTracking(ordNum);
+          triggerRiderSmsAlert(order);
+        }
         if (nextRiderStatus === "done") stopRiderGpsTracking();
         if (supabaseClient && state.liveMode) {
           try {
@@ -1080,7 +1148,11 @@
             });
             if (error) throw error;
             await loadStaffOrders();
-            setToast(`Order #${ordNum} updated to ${nextRiderStatus.replace("_", " ").toUpperCase()}.`);
+            setToast(
+              nextRiderStatus === "on_the_way"
+                ? `Order #${ordNum} is ON THE WAY — SMS alert ready for ${order.phone || "customer"}.`
+                : `Order #${ordNum} updated to ${nextRiderStatus.replace("_", " ").toUpperCase()}.`
+            );
           } catch (err) { setToast("Action failed: " + err.message); }
         }
       }
@@ -1630,6 +1702,14 @@
         if (state.customerTab === "orders") {
           const ord = state.trackedOrderDetail;
           const isDeliv = ord && String(ord.order_type || "").toLowerCase() === "delivery";
+          const ordItems = ord ? extractOrderItems(ord) : [];
+          const localOrdMatch = ord ? (state.customerOrders || []).find((o) => String(o.order_number) === String(ord.order_number)) : null;
+          const ordSubtotal = ord ? Number(ord.food_subtotal ?? localOrdMatch?.food_subtotal ?? ord.total_amount ?? 0) : 0;
+          const ordFee = ord ? Number(ord.delivery_fee ?? localOrdMatch?.delivery_fee_estimate ?? 0) : 0;
+          const ordTotal = ord ? (ord.total_amount !== null && ord.total_amount !== undefined ? Number(ord.total_amount) : ordSubtotal + ordFee) : 0;
+          const ordPayMethod = ord?.payment_method || localOrdMatch?.payment_method || "cash";
+          const ordPayStatus = ord?.payment_status || "unpaid";
+
           return `
             <div class="space-y-4">
               <section class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-3 shadow-sm">
@@ -1649,10 +1729,39 @@
                     </div>
                     <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(ord.status)}</span>
                   </div>
-                  <div class="text-xs text-stone-600 flex flex-wrap justify-between gap-2">
-                    <span>Type: <strong class="uppercase">${escapeHtml(ord.order_type || "—")}</strong></span>
-                    <span>Subtotal: <strong>${formatPeso(ord.food_subtotal)}</strong> • Fee: <strong>${formatPeso(ord.delivery_fee)}</strong> • Total: <strong>${formatPeso(ord.total_amount)}</strong></span>
+
+                  <div class="rounded-xl bg-[#fbf7f0] border border-amber-900/15 p-3.5 space-y-2 text-xs">
+                    <div class="flex items-center justify-between border-b border-amber-900/10 pb-2">
+                      <span class="font-extrabold uppercase text-amber-900">Order Receipt (Unofficial)</span>
+                      <span class="text-[11px] font-semibold text-stone-500 uppercase">${escapeHtml(ord.order_type || "—")}</span>
+                    </div>
+                    <div class="space-y-1.5">
+                      ${ordItems.length > 0
+                        ? ordItems.map((it) => {
+                          const qty = Number(it.quantity || 1);
+                          const label = it.name || it.product_name || it.sku || "Item";
+                          const lineSub = it.subtotal ?? ((Number(it.unit_price) || 0) * qty);
+                          return `
+                            <div class="flex justify-between items-start gap-2">
+                              <div>
+                                <div class="font-bold text-[#1f1914]">${qty}x ${escapeHtml(label)}</div>
+                                ${it.flavor ? `<div class="text-[11px] text-amber-800">Flavor: ${escapeHtml(it.flavor)}</div>` : ""}
+                              </div>
+                              <div class="font-bold text-[#1f1914] shrink-0">${lineSub > 0 ? formatPeso(lineSub) : "Included"}</div>
+                            </div>
+                          `;
+                        }).join("")
+                        : `<div class="text-stone-600">${escapeHtml(localOrdMatch?.summary || "Items recorded on order")}</div>`}
+                    </div>
+                    <div class="pt-2 border-t border-amber-900/15 space-y-1">
+                      <div class="flex justify-between text-stone-600"><span>Subtotal</span><span class="font-bold text-[#1f1914]">${formatPeso(ordSubtotal)}</span></div>
+                      <div class="flex justify-between text-stone-600"><span>Delivery Fee</span><span class="font-bold text-[#1f1914]">${formatPeso(ordFee)}</span></div>
+                      <div class="flex justify-between text-stone-600"><span>Payment</span><span class="font-bold text-[#1f1914]">${escapeHtml(paymentLabel(ordPayMethod))} • ${escapeHtml(String(ordPayStatus).toUpperCase())}</span></div>
+                      <div class="flex justify-between pt-1.5 border-t border-amber-900/15 text-sm font-extrabold text-[#1f1914]"><span>Total</span><span class="text-emerald-700">${formatPeso(ordTotal)}</span></div>
+                    </div>
+                    <div class="text-[10px] text-stone-500 pt-1">Not an official BIR receipt • For order tracking & rider verification only.</div>
                   </div>
+
                   ${isDeliv ? `
                     <div id="customer-rider-map" class="w-full h-64 rounded-xl overflow-hidden border border-amber-900/15 z-10"></div>
                     <div class="text-[11px] text-stone-500 flex justify-between">
@@ -1721,8 +1830,20 @@
 
       function renderRiderView(riderDeliveries, historyOrders) {
         const deliveryHistory = historyOrders.filter((o) => String(o.order_type || "").toLowerCase() === "delivery");
+        const smsCard = state.lastRiderSms ? `
+          <div class="rounded-2xl bg-amber-50 border border-amber-400 p-3.5 space-y-2 text-xs shadow-sm">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-extrabold text-amber-900 uppercase">📱 SMS Alert for Order #${escapeHtml(state.lastRiderSms.orderNumber)}</span>
+              <a href="sms:${encodeURIComponent(normalizePhPhone(state.lastRiderSms.phone))}?body=${encodeURIComponent(state.lastRiderSms.message)}" class="px-3 py-1.5 rounded-lg bg-amber-500 text-[#1f1914] font-extrabold">Open SMS</a>
+            </div>
+            <div class="text-stone-700">To: <strong>${escapeHtml(state.lastRiderSms.phone || "—")}</strong></div>
+            <div class="bg-white rounded-lg p-2.5 border border-amber-900/10 text-stone-800 select-all">${escapeHtml(state.lastRiderSms.message)}</div>
+          </div>
+        ` : "";
+
         return `
           <div class="space-y-4">
+            ${smsCard}
             <div class="rounded-2xl bg-white border border-sky-200 p-3.5 text-xs flex items-center justify-between gap-3 shadow-sm">
               <div class="min-w-0">
                 <div class="font-extrabold text-sky-800 uppercase truncate">🛵 Active Rider Mode</div>
@@ -1739,15 +1860,22 @@
                 ? `<div class="rounded-2xl bg-white border border-amber-900/15 p-8 text-center text-sm text-stone-500">No delivery orders marked <strong>Ready</strong> yet.</div>`
                 : riderDeliveries.map((ord) => {
                   const rStat = String(ord.rider_status || "unassigned").toLowerCase();
+                  const items = extractOrderItems(ord);
                   return `
                     <div class="rounded-2xl bg-white border border-sky-200 p-4 space-y-3 shadow-sm">
                       <div class="flex justify-between gap-2">
                         <div>
                           <div class="text-base font-extrabold text-[#1f1914]">#${escapeHtml(ord.order_number)} • ${escapeHtml(ord.customer_name)}</div>
+                          <div class="text-xs text-stone-600 font-semibold">${escapeHtml(ord.phone || "")}</div>
                           <div class="text-xs text-amber-800">${escapeHtml(ord.delivery_location || "")} — ${escapeHtml(ord.delivery_address || "")}</div>
                         </div>
                         <span class="px-2.5 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(rStat === "on_the_way" ? "ON THE WAY" : ord.status)}</span>
                       </div>
+                      ${items.length > 0 ? `
+                        <div class="bg-[#fbf7f0] rounded-xl p-2.5 border border-amber-900/10 text-xs text-stone-700 space-y-0.5">
+                          ${items.map((it) => `<div>${Number(it.quantity || 1)}x ${escapeHtml(it.name || it.product_name || "Item")}${it.flavor ? ` (${escapeHtml(it.flavor)})` : ""}</div>`).join("")}
+                        </div>
+                      ` : ""}
                       <div class="grid grid-cols-3 gap-2">
                         <button type="button" data-rider-order="${escapeHtml(ord.order_number)}" data-rider-next="received" class="btn-rider-step tap-target rounded-xl bg-amber-500 text-[#1f1914] text-xs font-extrabold">1. Received</button>
                         <button type="button" data-rider-order="${escapeHtml(ord.order_number)}" data-rider-next="on_the_way" class="btn-rider-step tap-target rounded-xl bg-sky-500 text-white text-xs font-extrabold">2. On the Way</button>
@@ -1822,7 +1950,7 @@
                     const lineSub = it.subtotal ?? ((Number(it.unit_price) || 0) * qty);
                     return `<div class="flex justify-between gap-2"><span>${qty}x ${escapeHtml(label)}${it.flavor ? ` (${escapeHtml(it.flavor)})` : ""}</span><span class="font-semibold shrink-0">${lineSub > 0 ? formatPeso(lineSub) : "Included"}</span></div>`;
                   }).join("")
-                  : `<div class="text-stone-600">${escapeHtml(ord.summary || ord.notes || "Items recorded on order")}</div>`}
+                  : `<div class="text-stone-600">${escapeHtml(ord.notes || "Items recorded on order")}</div>`}
                 <div class="pt-1.5 border-t border-amber-900/10 flex justify-between font-bold text-[#1f1914]"><span>Food Subtotal</span><span>${formatPeso(subtotal)}</span></div>
                 <div class="flex justify-between text-amber-800 font-bold">
                   <span>Final Total</span>
@@ -2211,7 +2339,7 @@
     (function () {
       if (!("serviceWorker" in navigator)) return;
 
-      const SW_VERSION = "2026-12-23-10"; // match sw.js
+      const SW_VERSION = "2026-12-23-11"; // match sw.js
       const updateBanner = document.getElementById("thc-update-banner");
       const updateNowBtn = document.getElementById("thc-update-now-btn");
 
