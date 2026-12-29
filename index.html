@@ -2400,16 +2400,24 @@
       };
       const appTitle = portalNames[page] || "THC Delivery";
 
+      const apkUrls = {
+        cashier: "https://github.com/weaver555/thc-cashier/releases/latest/download/app-debug.apk",
+        rider: "https://github.com/weaver555/thc-cashier/releases/latest/download/app-debug.apk",
+        manager: "https://github.com/weaver555/thc-cashier/releases/latest/download/app-debug.apk",
+        customer: "https://github.com/weaver555/thc-cashier/releases/latest/download/app-debug.apk"
+      };
+      const apkUrl = apkUrls[page] || apkUrls.customer;
+
       if (iosModal) {
         const heading = iosModal.querySelector("h3");
         if (heading) heading.textContent = `Install ${appTitle} on your Phone`;
       }
 
+      const ua = navigator.userAgent || "";
+      const isIOS = /iPad|iPhone|iPod/.test(ua);
       const isStandalone =
         window.matchMedia("(display-mode: standalone)").matches ||
         window.navigator.standalone === true;
-
-      let deferredPrompt = null;
 
       function syncInstallButtons() {
         document.querySelectorAll(".thc-install-trigger").forEach((btn) => {
@@ -2418,27 +2426,36 @@
         });
       }
 
-      document.addEventListener("click", async (event) => {
+      function triggerApkDownload() {
+        const filename = `${appTitle.replace(/\s+/g, "-")}.apk`;
+        const link = document.createElement("a");
+        link.href = apkUrl;
+        link.download = filename;
+        link.rel = "noopener";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }
+
+      document.addEventListener("click", (event) => {
         const btn = event.target.closest(".thc-install-trigger");
         if (!btn) return;
-        if (deferredPrompt) {
-          deferredPrompt.prompt();
-          await deferredPrompt.userChoice.catch(() => {});
-          deferredPrompt = null;
-          syncInstallButtons();
+        event.preventDefault();
+
+        if (isIOS) {
+          if (iosModal) iosModal.style.display = "flex";
           return;
         }
-        if (iosModal) iosModal.style.display = "flex";
+
+        triggerApkDownload();
       });
 
       window.addEventListener("beforeinstallprompt", (event) => {
-        event.preventDefault();
-        deferredPrompt = event;
+        if (!isIOS) event.preventDefault();
         syncInstallButtons();
       });
 
       window.addEventListener("appinstalled", () => {
-        deferredPrompt = null;
         document.querySelectorAll(".thc-install-trigger").forEach((btn) => {
           btn.style.display = "none";
         });
