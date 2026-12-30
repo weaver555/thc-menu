@@ -252,7 +252,8 @@
         const saved = readJsonStorage(STORAGE_KEYS.FLAVORS, null);
         if (saved && typeof saved === "object") {
           WING_FLAVORS.forEach((fl) => {
-            if (Object.prototype.hasOwnProperty.call(saved, fl)) base[fl] = saved[fl] !== false;
+            const matchKey = Object.keys(saved).find((k) => k.trim().toLowerCase() === fl.toLowerCase());
+            if (matchKey !== undefined) base[fl] = saved[matchKey] !== false;
           });
         }
         return base;
@@ -400,7 +401,53 @@
       }
 
       function isFlavorAvailable(flavor) {
-        return state.flavorAvailability[flavor] !== false;
+        const target = String(flavor || "").trim().toLowerCase();
+        if (!target) return true;
+        const map = state?.flavorAvailability || {};
+        if (Object.prototype.hasOwnProperty.call(map, flavor)) return map[flavor] !== false;
+        const matchedKey = Object.keys(map).find((k) => k.trim().toLowerCase() === target);
+        return matchedKey !== undefined ? map[matchedKey] !== false : true;
+      }
+
+      function parseFlavorsList(raw) {
+        if (Array.isArray(raw)) {
+          return raw.map((s) => String(s || "").trim()).filter(Boolean);
+        }
+        return String(raw || "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+
+      function findSoldOutInCart(cartItems) {
+        const issues = [];
+        (cartItems || []).forEach((item) => {
+          const menuMatch = state.menu.find((m) => m.sku === item.sku);
+          if (menuMatch && menuMatch.available === false) {
+            issues.push(`${item.name || menuMatch.name || item.sku} is Sold Out`);
+          }
+          const flavors = parseFlavorsList(item.flavor || item.flavors || "");
+          flavors.forEach((fl) => {
+            if (!isFlavorAvailable(fl)) {
+              issues.push(`${item.name || "Item"} — ${fl} is Sold Out`);
+            }
+          });
+        });
+        return issues;
+      }
+
+      function ensureValidPaymentMethod() {
+        const methods = state.paymentMethods || DEFAULT_PAYMENT_METHODS;
+        const current = String(state.checkoutForm.paymentMethod || "cash").toLowerCase();
+        if (methods[current]?.available !== false) return;
+        const fallback = ["cash", "maribank", "gcash"].find((k) => methods[k]?.available !== false) || "cash";
+        state.checkoutForm.paymentMethod = fallback;
+        if (isElectronicMethod(fallback)) {
+          state.checkoutForm.cashTenderAmount = "";
+        } else {
+          clearProofPreview();
+          state.checkoutForm.paymentReference = "";
+        }
       }
 
       function isHistoryStatus(status) {
@@ -714,6 +761,7 @@
           notes: "", proofFile: null, proofPreviewUrl: ""
         },
         submittingOrder: false,
+        riderActionInFlight: false,
         checkoutError: "",
         paymentMethods: JSON.parse(JSON.stringify(DEFAULT_PAYMENT_METHODS)),
         customerOrders: readJsonStorage(STORAGE_KEYS.ORDERS, []),
@@ -858,6 +906,17 @@
         };
       }
 
+      async function refreshLiveAvailability() {
+        await Promise.allSettled([
+          loadStoreStatus(),
+          syncPublicMenuCatalog(),
+          syncPublicMenuAvailability(),
+          syncPublicFlavorAvailability(),
+          loadPublicPaymentMethods()
+        ]);
+        ensureValidPaymentMethod();
+      }
+
       async function initSupabase(silent) {
         state.menuLoading = true;
         try {
@@ -866,13 +925,7 @@
           const { data: sessData } = await supabaseClient.auth.getSession();
           state.staffSession = sessData?.session || null;
           if (state.staffSession && state.entryPortal !== "customer") await verifyStaffRole();
-          await Promise.allSettled([
-            loadStoreStatus(),
-            syncPublicMenuCatalog(),
-            syncPublicMenuAvailability(),
-            syncPublicFlavorAvailability(),
-            loadPublicPaymentMethods()
-          ]);
+          await refreshLiveAvailability();
         } catch (_err) {
           state.liveMode = false;
         } finally {
@@ -1000,8 +1053,10 @@
           if (error || !Array.isArray(data)) return;
           const next = { ...state.flavorAvailability };
           data.forEach((r) => {
-            const name = r?.flavor || r?.name;
-            if (name && Object.prototype.hasOwnProperty.call(next, name)) next[name] = r.available !== false;
+            const rawName = String(r?.flavor || r?.name || "").trim();
+            if (!rawName) return;
+            const matched = WING_FLAVORS.find((fl) => fl.toLowerCase() === rawName.toLowerCase());
+            if (matched) next[matched] = r.available !== false;
           });
           state.flavorAvailability = next;
           writeJsonStorage(STORAGE_KEYS.FLAVORS, next);
@@ -1042,13 +1097,14 @@
       }
 
       async function staffToggleFlavor(flavor, nextAvail) {
-        if (!Object.prototype.hasOwnProperty.call(state.flavorAvailability, flavor)) return;
+        const matched = WING_FLAVORS.find((fl) => fl.toLowerCase() === String(flavor || "").toLowerCase()) || flavor;
+        if (!Object.prototype.hasOwnProperty.call(state.flavorAvailability, matched)) return;
         if (supabaseClient && state.liveMode) {
-          try { await supabaseClient.rpc("staff_set_flavor_availability", { p_flavor: flavor, p_available: nextAvail }); } catch (_e) {}
+          try { await supabaseClient.rpc("staff_set_flavor_availability", { p_flavor: matched, p_available: nextAvail }); } catch (_e) {}
         }
-        state.flavorAvailability = { ...state.flavorAvailability, [flavor]: nextAvail };
+        state.flavorAvailability = { ...state.flavorAvailability, [matched]: nextAvail };
         writeJsonStorage(STORAGE_KEYS.FLAVORS, state.flavorAvailability);
-        setToast(flavor + " is now " + (nextAvail ? "Available" : "Sold Out") + ".");
+        setToast(matched + " is now " + (nextAvail ? "Available" : "Sold Out") + ".");
       }
 
       async function staffToggleStock(sku, nextAvail) {
@@ -1155,19 +1211,18 @@
       }
 
       async function pushRiderLocation(orderNumber, lat, lng, riderStatus, accuracy) {
+        if (!orderNumber || String(orderNumber) !== String(state.activeRiderOrderNumber || "")) return;
         const nowIso = new Date().toISOString();
         state.riderLastCoords = [lat, lng];
         if (typeof accuracy === "number" && Number.isFinite(accuracy)) state.riderLastAccuracy = Math.round(accuracy);
         const accSuffix = state.riderLastAccuracy ? ` (±${state.riderLastAccuracy}m${state.riderLastAccuracy > 200 ? " • move outdoors" : ""})` : "";
         state.riderGpsStatus = `Live GPS (${lat.toFixed(5)}, ${lng.toFixed(5)})${accSuffix}`;
-        if (orderNumber) {
-          state.staffOrders = state.staffOrders.map((o) =>
-            String(o.order_number) === String(orderNumber)
-              ? { ...o, rider_lat: lat, rider_lng: lng, rider_updated_at: nowIso, ...(riderStatus ? { rider_status: riderStatus } : {}) }
-              : o
-          );
-        }
-        if (supabaseClient && state.liveMode && orderNumber) {
+        state.staffOrders = state.staffOrders.map((o) =>
+          String(o.order_number) === String(orderNumber)
+            ? { ...o, rider_lat: lat, rider_lng: lng, rider_updated_at: nowIso, ...(riderStatus ? { rider_status: riderStatus } : {}) }
+            : o
+        );
+        if (supabaseClient && state.liveMode) {
           try {
             await supabaseClient.rpc("rider_update_delivery", { p_order_number: String(orderNumber), p_rider_status: riderStatus || null, p_lat: lat, p_lng: lng });
           } catch (_e) {}
@@ -1184,6 +1239,7 @@
             const targetOrder = pushToActiveOrder
               ? (state.activeRiderOrderNumber || state.staffOrders.find((o) => String(o.order_type || "").toLowerCase() === "delivery" && !isHistoryStatus(o.status))?.order_number || null)
               : null;
+            if (targetOrder && !state.activeRiderOrderNumber) state.activeRiderOrderNumber = String(targetOrder);
             await pushRiderLocation(targetOrder, pos.coords.latitude, pos.coords.longitude, null, pos.coords.accuracy);
           })
           .catch((err) => { state.riderGpsStatus = `GPS error: ${err.message}`; render(); });
@@ -1201,6 +1257,7 @@
           .catch(() => {});
         riderWatchId = navigator.geolocation.watchPosition(
           async (pos) => {
+            if (String(orderNumber) !== String(state.activeRiderOrderNumber || "")) return;
             const now = Date.now();
             if (now - riderLastPushAt < 3000) return;
             riderLastPushAt = now;
@@ -1212,21 +1269,23 @@
       }
 
       async function riderAction(order, nextRiderStatus) {
-        if (!order) return;
+        if (!order || state.riderActionInFlight) return;
+        state.riderActionInFlight = true;
+        render();
         const ordNum = String(order.order_number);
         let freshCoords = state.riderLastCoords;
         try {
-          const pos = await getFreshGeoPosition();
-          freshCoords = [pos.coords.latitude, pos.coords.longitude];
-          state.riderLastCoords = freshCoords;
-        } catch (_e) {}
-        if (nextRiderStatus === "on_the_way") {
-          startRiderGpsTracking(ordNum);
-          triggerRiderSmsAlert(order);
-        }
-        if (nextRiderStatus === "done") stopRiderGpsTracking();
-        if (supabaseClient && state.liveMode) {
           try {
+            const pos = await getFreshGeoPosition();
+            freshCoords = [pos.coords.latitude, pos.coords.longitude];
+            state.riderLastCoords = freshCoords;
+          } catch (_e) {}
+          if (nextRiderStatus === "on_the_way") {
+            startRiderGpsTracking(ordNum);
+            triggerRiderSmsAlert(order);
+          }
+          if (nextRiderStatus === "done") stopRiderGpsTracking();
+          if (supabaseClient && state.liveMode) {
             const { error } = await supabaseClient.rpc("rider_update_delivery", {
               p_order_number: ordNum, p_rider_status: nextRiderStatus,
               ...(freshCoords && nextRiderStatus !== "done" ? { p_lat: freshCoords[0], p_lng: freshCoords[1] } : {})
@@ -1238,7 +1297,12 @@
                 ? `Order #${ordNum} is ON THE WAY — SMS alert ready for ${order.phone || "customer"}.`
                 : `Order #${ordNum} updated to ${nextRiderStatus.replace("_", " ").toUpperCase()}.`
             );
-          } catch (err) { setToast("Action failed: " + err.message); }
+          }
+        } catch (err) {
+          setToast("Action failed: " + err.message);
+        } finally {
+          state.riderActionInFlight = false;
+          render();
         }
       }
 
@@ -1332,17 +1396,30 @@
       }
 
       function openFlavorModal(item) {
-        if (!item.available || !state.storeOpen || state.renovationMode) return;
+        if (!item || !item.available || !state.storeOpen || state.renovationMode) return;
         state.flavorModalItem = item;
         state.pickedFlavors = [];
         render();
       }
 
       function addToCart(item, flavorsArray) {
+        if (!item) return;
         if (state.renovationMode) { setToast(state.renovationNote); return; }
         if (!state.storeOpen) { setToast(state.closedMessage); return; }
-        const validFlavors = flavorsArray.filter((fl) => isFlavorAvailable(fl));
-        if (item.requires_flavor && validFlavors.length === 0) { setToast("Selected flavor is sold out."); return; }
+        if (item.available === false) { setToast(`${item.name} is sold out.`); return; }
+        const requestedFlavors = parseFlavorsList(flavorsArray);
+        const validFlavors = requestedFlavors.filter((fl) => isFlavorAvailable(fl));
+        if (item.requires_flavor) {
+          const needed = Number(item.flavor_count) || 1;
+          if (validFlavors.length !== requestedFlavors.length || validFlavors.length === 0) {
+            setToast("One or more selected flavors are sold out. Please pick available flavors.");
+            return;
+          }
+          if (validFlavors.length > needed) {
+            setToast(`Select up to ${needed} flavor(s) for ${item.name}.`);
+            return;
+          }
+        }
         const flavorString = item.requires_flavor ? validFlavors.join(", ") : "";
         const cartKey = item.sku + "::" + flavorString;
         const existing = state.cart.find((c) => c.cartKey === cartKey);
@@ -1390,8 +1467,19 @@
         return cleanNotes ? `${tag} ${cleanNotes}` : tag;
       }
 
+      function focusCheckoutField(id) {
+        setTimeout(() => {
+          const el = document.getElementById(id);
+          if (el) {
+            el.scrollIntoView({ behavior: "smooth", block: "center" });
+            try { el.focus(); } catch (_e) {}
+          }
+        }, 0);
+      }
+
       async function handleCustomerCheckoutSubmit(e) {
         e.preventDefault();
+        if (state.submittingOrder) return;
         state.checkoutError = "";
         const form = state.checkoutForm;
         const subtotal = getCartSubtotal();
@@ -1401,30 +1489,58 @@
         if (state.renovationMode) { state.checkoutError = state.renovationNote; render(); return; }
         if (!state.storeOpen) { state.checkoutError = state.closedMessage; render(); return; }
         if (state.cart.length === 0) { state.checkoutError = "Your cart is empty."; render(); return; }
-        if (!form.customerName.trim()) { state.checkoutError = "Please enter your name."; render(); return; }
-        if (form.phone.trim().length < 7) { state.checkoutError = "Please enter a valid contact number."; render(); return; }
+        if (!form.customerName.trim()) {
+          state.checkoutError = "Please enter your full name.";
+          render();
+          focusCheckoutField("input-cust-name");
+          return;
+        }
+        if (form.phone.trim().length < 7) {
+          state.checkoutError = "Please enter a valid contact number.";
+          render();
+          focusCheckoutField("input-cust-phone");
+          return;
+        }
         if (form.orderType === "delivery" && form.deliveryAddress.trim().length < 6) {
-          state.checkoutError = "Please enter your delivery address."; render(); return;
-        }
-        if (form.paymentMethod === "cash" && String(form.cashTenderAmount || "").trim() !== "") {
-          const tender = Number(form.cashTenderAmount);
-          if (!Number.isFinite(tender) || tender < estimatedTotal) {
-            state.checkoutError = `Cash amount must be at least ${formatPeso(estimatedTotal)} (or leave blank for exact cash).`;
-            render();
-            return;
-          }
-        }
-        if (isElectronicMethod(form.paymentMethod) && (!form.proofFile || !form.paymentReference.trim())) {
-          state.checkoutError = "Please upload your payment screenshot and enter the reference number."; render(); return;
-        }
-        if (form.proofFile && form.proofFile.size > MAX_PROOF_BYTES) {
-          state.checkoutError = "Receipt image must be 10 MB or smaller."; render(); return;
+          state.checkoutError = "Please enter your delivery address (Street / Purok / Landmark).";
+          render();
+          focusCheckoutField("input-delivery-addr");
+          return;
         }
 
         state.submittingOrder = true;
         render();
 
         try {
+          await refreshLiveAvailability();
+          const soldOutIssues = findSoldOutInCart(state.cart);
+          if (soldOutIssues.length > 0) {
+            state.checkoutError = "Sold out in basket: " + soldOutIssues.join("; ") + ". Remove or change those items.";
+            render();
+            return;
+          }
+
+          if (state.paymentMethods[form.paymentMethod]?.available === false) {
+            state.checkoutError = `${paymentLabel(form.paymentMethod)} just became unavailable. Switched to ${paymentLabel(form.paymentMethod)}.`;
+            render();
+            return;
+          }
+
+          if (form.paymentMethod === "cash" && String(form.cashTenderAmount || "").trim() !== "") {
+            const tender = Number(form.cashTenderAmount);
+            if (!Number.isFinite(tender) || tender < estimatedTotal) {
+              state.checkoutError = `Cash amount must be at least ${formatPeso(estimatedTotal)} (or leave blank for exact cash).`;
+              render();
+              return;
+            }
+          }
+          if (isElectronicMethod(form.paymentMethod) && (!form.proofFile || !form.paymentReference.trim())) {
+            state.checkoutError = "Please upload your payment screenshot and enter the reference number."; render(); return;
+          }
+          if (form.proofFile && form.proofFile.size > MAX_PROOF_BYTES) {
+            state.checkoutError = "Receipt image must be 10 MB or smaller."; render(); return;
+          }
+
           const payloadItems = state.cart.map((c) => ({ sku: c.sku, quantity: c.quantity, flavor: c.flavor || "" }));
           const selectedMethod = form.paymentMethod;
           const combinedNotes = buildOrderNotesWithCashTender(form, subtotal, estFee);
@@ -1990,9 +2106,9 @@
                         </div>
                       ` : ""}
                       <div class="grid grid-cols-3 gap-2">
-                        <button type="button" data-rider-order="${escapeHtml(ord.order_number)}" data-rider-next="received" class="btn-rider-step tap-target rounded-xl bg-amber-500 text-[#1f1914] text-xs font-extrabold">1. Received</button>
-                        <button type="button" data-rider-order="${escapeHtml(ord.order_number)}" data-rider-next="on_the_way" class="btn-rider-step tap-target rounded-xl bg-sky-500 text-white text-xs font-extrabold">2. On the Way</button>
-                        <button type="button" data-rider-order="${escapeHtml(ord.order_number)}" data-rider-next="done" class="btn-rider-step tap-target rounded-xl bg-emerald-600 text-white text-xs font-extrabold">3. Done</button>
+                        <button type="button" ${state.riderActionInFlight ? "disabled" : ""} data-rider-order="${escapeHtml(ord.order_number)}" data-rider-next="received" class="btn-rider-step tap-target rounded-xl bg-amber-500 text-[#1f1914] text-xs font-extrabold disabled:opacity-60">1. Received</button>
+                        <button type="button" ${state.riderActionInFlight ? "disabled" : ""} data-rider-order="${escapeHtml(ord.order_number)}" data-rider-next="on_the_way" class="btn-rider-step tap-target rounded-xl bg-sky-500 text-white text-xs font-extrabold disabled:opacity-60">2. On the Way</button>
+                        <button type="button" ${state.riderActionInFlight ? "disabled" : ""} data-rider-order="${escapeHtml(ord.order_number)}" data-rider-next="done" class="btn-rider-step tap-target rounded-xl bg-emerald-600 text-white text-xs font-extrabold disabled:opacity-60">3. Done</button>
                       </div>
                     </div>
                   `;
@@ -2176,12 +2292,12 @@
                 ${WING_FLAVORS.map((fl) => {
                   const avail = isFlavorAvailable(fl);
                   const selected = avail && state.pickedFlavors.includes(fl);
-                  return `<button type="button" data-flavor="${escapeHtml(fl)}" ${!avail ? "disabled" : ""} class="btn-flavor-choice tap-target px-3 py-2 rounded-xl text-xs font-bold border ${!avail ? "bg-stone-100 text-stone-400 border-stone-200" : selected ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-[#fbf7f0] text-stone-700 border-amber-900/15"}">${escapeHtml(fl)}</button>`;
+                  return `<button type="button" data-flavor="${escapeHtml(fl)}" ${!avail ? "disabled" : ""} class="btn-flavor-choice tap-target px-3 py-2 rounded-xl text-xs font-bold border ${!avail ? "bg-stone-100 text-stone-400 border-stone-200 cursor-not-allowed" : selected ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-[#fbf7f0] text-stone-700 border-amber-900/15"}">${escapeHtml(fl)}${!avail ? " (Sold Out)" : ""}</button>`;
                 }).join("")}
               </div>
               <div class="flex gap-2">
                 <button id="btn-cancel-flavor" class="tap-target flex-1 rounded-xl bg-[#f6efe2] text-stone-700 font-bold text-sm">Cancel</button>
-                <button id="btn-confirm-flavor" ${state.pickedFlavors.length === 0 ? "disabled" : ""} class="tap-target flex-1 rounded-xl bg-amber-500 text-[#1f1914] font-extrabold text-sm">Add Item</button>
+                <button id="btn-confirm-flavor" ${state.pickedFlavors.length === 0 ? "disabled" : ""} class="tap-target flex-1 rounded-xl bg-amber-500 text-[#1f1914] font-extrabold text-sm disabled:opacity-50">Add Item</button>
               </div>
             </div>
           </div>
@@ -2220,6 +2336,7 @@
                 <div class="divide-y divide-amber-900/10">
                   ${state.cart.map((c) => {
                     const lineTotal = Number(c.price) * Number(c.quantity);
+                    const soldOutFlavors = parseFlavorsList(c.flavor).filter((fl) => !isFlavorAvailable(fl));
                     return `
                       <div class="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3">
                         <div class="flex items-start gap-2.5 min-w-0">
@@ -2231,6 +2348,7 @@
                           <div class="min-w-0">
                             <div class="text-sm font-bold text-[#1f1914] leading-snug">${escapeHtml(c.name)}</div>
                             ${c.flavor ? `<div class="text-[11px] text-amber-800 font-semibold">Flavor: ${escapeHtml(c.flavor)}</div>` : ""}
+                            ${soldOutFlavors.length > 0 ? `<div class="text-[11px] text-rose-700 font-extrabold">Sold out: ${escapeHtml(soldOutFlavors.join(", "))} — remove before checkout</div>` : ""}
                             <button type="button" data-remove-key="${escapeHtml(c.cartKey)}" class="btn-remove-item text-[11px] text-rose-700 font-semibold mt-0.5">Remove</button>
                           </div>
                         </div>
@@ -2271,7 +2389,7 @@
               <div class="grid grid-cols-3 gap-2">
                 ${["cash", "gcash", "maribank"].map((pm) => {
                   const info = state.paymentMethods[pm];
-                  return `<button type="button" data-pay-method="${pm}" ${!info?.available ? "disabled" : ""} class="btn-pay-method tap-target rounded-xl text-xs font-extrabold border ${!info?.available ? "bg-stone-100 text-stone-400 border-stone-200" : f.paymentMethod === pm ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-[#fbf7f0] text-stone-700 border-amber-900/15"}">${escapeHtml(info?.label || pm)}</button>`;
+                  return `<button type="button" data-pay-method="${pm}" ${!info?.available ? "disabled" : ""} class="btn-pay-method tap-target rounded-xl text-xs font-extrabold border ${!info?.available ? "bg-stone-100 text-stone-400 border-stone-200 cursor-not-allowed" : f.paymentMethod === pm ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-[#fbf7f0] text-stone-700 border-amber-900/15"}">${escapeHtml(info?.label || pm)}</button>`;
                 }).join("")}
               </div>
               ${isCash ? `
@@ -2301,7 +2419,7 @@
               ` : ""}
               <input id="input-order-notes" type="text" value="${escapeHtml(f.notes)}" placeholder="Rider notes / gate or landmark (optional)" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
               ${state.checkoutError ? `<p class="text-xs text-rose-700 font-semibold">${escapeHtml(state.checkoutError)}</p>` : ""}
-              <button type="submit" ${state.submittingOrder ? "disabled" : ""} class="tap-target w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm flex items-center justify-between px-5 shadow-sm">
+              <button type="submit" ${state.submittingOrder ? "disabled" : ""} class="tap-target w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm flex items-center justify-between px-5 shadow-sm disabled:opacity-60">
                 <span>${state.submittingOrder ? "Placing Order..." : "Place Order"}</span>
                 <span>${formatPeso(estimatedTotal)}</span>
               </button>
@@ -2321,6 +2439,7 @@
         if ($("btn-cancel-flavor")) $("btn-cancel-flavor").onclick = () => { state.flavorModalItem = null; render(); };
         document.querySelectorAll(".btn-flavor-choice").forEach((b) => b.onclick = () => {
           const fl = b.dataset.flavor;
+          if (!isFlavorAvailable(fl)) return;
           const maxC = state.flavorModalItem?.flavor_count || 1;
           if (state.pickedFlavors.includes(fl)) state.pickedFlavors = state.pickedFlavors.filter((x) => x !== fl);
           else if (state.pickedFlavors.length < maxC) state.pickedFlavors = [...state.pickedFlavors, fl];
@@ -2328,7 +2447,13 @@
           render();
         });
         if ($("btn-confirm-flavor")) $("btn-confirm-flavor").onclick = () => addToCart(state.flavorModalItem, state.pickedFlavors);
-        if ($("btn-open-checkout")) $("btn-open-checkout").onclick = () => { state.checkoutOpen = true; render(); };
+        if ($("btn-open-checkout")) $("btn-open-checkout").onclick = async () => {
+          state.checkoutError = "";
+          state.checkoutOpen = true;
+          render();
+          await refreshLiveAvailability();
+          render();
+        };
         if ($("btn-close-checkout")) $("btn-close-checkout").onclick = () => { clearProofPreview(); state.checkoutOpen = false; render(); };
         if ($("btn-add-more-items")) $("btn-add-more-items").onclick = () => { state.checkoutOpen = false; render(); };
         document.querySelectorAll(".btn-cart-qty").forEach((b) => b.onclick = () => updateCartQty(b.dataset.cartKey, Number(b.dataset.delta || 0)));
@@ -2340,7 +2465,12 @@
           render();
         });
         document.querySelectorAll(".btn-order-type").forEach((b) => b.onclick = () => { state.checkoutForm.orderType = b.dataset.orderType; render(); });
-        document.querySelectorAll(".btn-pay-method").forEach((b) => b.onclick = () => { state.checkoutForm.paymentMethod = b.dataset.payMethod; render(); });
+        document.querySelectorAll(".btn-pay-method").forEach((b) => b.onclick = () => {
+          if (state.paymentMethods[b.dataset.payMethod]?.available === false) return;
+          state.checkoutForm.paymentMethod = b.dataset.payMethod;
+          ensureValidPaymentMethod();
+          render();
+        });
         if ($("form-customer-checkout")) {
           $("form-customer-checkout").oninput = (e) => {
             if ($("input-cust-name")) state.checkoutForm.customerName = $("input-cust-name").value;
@@ -2438,6 +2568,7 @@
 
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible") {
+          refreshLiveAvailability().then(() => render()).catch(() => {});
           if (state.trackedOrderDetail) pollTrackedOrderNow(state.lookupTokenInput || state.trackedOrderDetail.tracking_token || state.trackedOrderDetail.order_number);
           if (state.staffSession && state.entryPortal !== "customer") loadStaffOrders(true);
         }
@@ -2450,8 +2581,8 @@
 
   <script>
     (function () {
-      const APP_BUILD_ID = "2026-12-30-anim-v2";
-      const SW_VERSION = "2026-12-30-02";
+      const APP_BUILD_ID = "2026-12-30-anim-v3";
+      const SW_VERSION = "2026-12-30-03";
       const updateBanner = document.getElementById("thc-update-banner");
       const updateDetail = document.getElementById("thc-update-detail");
       const updateNowBtn = document.getElementById("thc-update-now-btn");
