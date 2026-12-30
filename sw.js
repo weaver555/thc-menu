@@ -11,8 +11,26 @@ const PRECACHE_URLS = [
   "/thc-menu/manifest-rider.json",
   "/thc-menu/manifest-manager.json",
   "/thc-menu/icon-192.png",
-  "/thc-menu/maribank-qr.jpg"
+  "/thc-menu/icon-512.png",
+  "/thc-menu/maribank-qr.jpg",
+  "/thc-menu/assets/css/style.css",
+  "/thc-menu/manager/",
+  "/thc-menu/manager/index.html",
+  "/thc-menu/manager/manifest.json",
+  "/thc-menu/cashier/",
+  "/thc-menu/cashier/index.html",
+  "/thc-menu/cashier/manifest.json",
+  "/thc-menu/rider/",
+  "/thc-menu/rider/index.html",
+  "/thc-menu/rider/manifest.json"
 ];
+
+function getFallbackHtmlPath(pathname) {
+  if (pathname.startsWith("/thc-menu/manager")) return "/thc-menu/manager/index.html";
+  if (pathname.startsWith("/thc-menu/cashier")) return "/thc-menu/cashier/index.html";
+  if (pathname.startsWith("/thc-menu/rider")) return "/thc-menu/rider/index.html";
+  return "/thc-menu/index.html";
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -63,7 +81,6 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (!url.pathname.startsWith(SCOPE_PREFIX)) return;
 
-  // Network-first for HTML, version.json, and sw.js so updates are detected reliably
   if (isHtmlOrVersionRequest(request, url)) {
     event.respondWith(
       fetch(new Request(request, { cache: "no-store" }))
@@ -74,12 +91,15 @@ self.addEventListener("fetch", (event) => {
           }
           return response;
         })
-        .catch(() => caches.match(request).then((cached) => cached || caches.match("/thc-menu/index.html")))
+        .catch(() =>
+          caches
+            .match(request)
+            .then((cached) => cached || caches.match(getFallbackHtmlPath(url.pathname)))
+        )
     );
     return;
   }
 
-  // Stale-while-revalidate for manifests, icons, and QR assets
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)
