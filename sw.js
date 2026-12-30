@@ -1,8 +1,9 @@
-const SW_VERSION = "2026-12-30-03";
-const CACHE_NAME = `thc-menu-${SW_VERSION}`;
-const SCOPE_PREFIX = "/thc-menu/";
+const CACHE_PREFIX = "thc-menu-cache-";
+const CACHE_VERSION = "2026-12-31-01";
+const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
+const SCOPE_PATH = "/thc-menu/";
 
-const PRECACHE_URLS = [
+const PRECACHE_ASSETS = [
   "/thc-menu/",
   "/thc-menu/index.html",
   "/thc-menu/version.json",
@@ -11,50 +12,30 @@ const PRECACHE_URLS = [
   "/thc-menu/manifest-rider.json",
   "/thc-menu/manifest-manager.json",
   "/thc-menu/icon-192.png",
-  "/thc-menu/icon-512.png",
-  "/thc-menu/maribank-qr.jpg",
-  "/thc-menu/assets/css/style.css",
-  "/thc-menu/manager/",
-  "/thc-menu/manager/index.html",
-  "/thc-menu/manager/manifest.json",
-  "/thc-menu/cashier/",
-  "/thc-menu/cashier/index.html",
-  "/thc-menu/cashier/manifest.json",
-  "/thc-menu/rider/",
-  "/thc-menu/rider/index.html",
-  "/thc-menu/rider/manifest.json"
+  "/thc-menu/maribank-qr.jpg"
 ];
-
-function getFallbackHtmlPath(pathname) {
-  if (pathname.startsWith("/thc-menu/manager")) return "/thc-menu/manager/index.html";
-  if (pathname.startsWith("/thc-menu/cashier")) return "/thc-menu/cashier/index.html";
-  if (pathname.startsWith("/thc-menu/rider")) return "/thc-menu/rider/index.html";
-  return "/thc-menu/index.html";
-}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_URLS))
-      .catch(() => Promise.resolve())
+      .then((cache) => cache.addAll(PRECACHE_ASSETS))
+      .catch(() => {})
   );
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(
-          keys
-            .filter((key) => key.startsWith("thc-menu-") && key !== CACHE_NAME)
-            .map((key) => caches.delete(key))
-        )
+    caches.keys().then((keys) =>
+      Promise.all(
+        keys
+          .filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME)
+          .map((k) => caches.delete(k))
       )
-      .then(() => self.clients.claim())
+    )
   );
+  self.clients.claim();
 });
 
 self.addEventListener("message", (event) => {
@@ -64,12 +45,11 @@ self.addEventListener("message", (event) => {
 });
 
 function isHtmlOrVersionRequest(request, url) {
-  const accept = request.headers.get("accept") || "";
   return (
     request.mode === "navigate" ||
-    accept.includes("text/html") ||
-    url.pathname === "/thc-menu/version.json" ||
-    url.pathname === "/thc-menu/sw.js"
+    url.pathname.endsWith("/index.html") ||
+    url.pathname.endsWith("/version.json") ||
+    url.pathname === SCOPE_PATH
   );
 }
 
@@ -79,27 +59,27 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (!url.pathname.startsWith(SCOPE_PREFIX)) return;
 
+  // Network-first for HTML & version.json so updates and flavor/stock guards never stay stale
   if (isHtmlOrVersionRequest(request, url)) {
     event.respondWith(
-      fetch(new Request(request, { cache: "no-store" }))
+      fetch(request, { cache: "no-store" })
         .then((response) => {
-          if (response && response.ok && url.pathname !== "/thc-menu/sw.js") {
+          if (response && response.ok) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
           }
           return response;
         })
-        .catch(() =>
-          caches
-            .match(request)
-            .then((cached) => cached || caches.match(getFallbackHtmlPath(url.pathname)))
-        )
+        .catch(async () => {
+          const cached = await caches.match(request);
+          return cached || caches.match("/thc-menu/index.html");
+        })
     );
     return;
   }
 
+  // Stale-while-revalidate for static assets (icons, QR, manifests)
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)
