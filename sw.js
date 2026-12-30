@@ -1,11 +1,13 @@
-// build: 2026-12-23-11  <-- bump on every small release
-const APP_VERSION = "thc-menu-2026-12-23-11";
+// build: 2026-12-30-01  <-- bump on every small release
+const APP_VERSION = "thc-menu-2026-12-30-01";
 const CACHE_NAME = `thc-portals-${APP_VERSION}`;
 
 const CORE_ASSETS = [
   "/thc-menu/",
   "/thc-menu/index.html",
+  "/thc-menu/version.json",
   "/thc-menu/icon-192.png",
+  "/thc-menu/manifest.json",
   "/thc-menu/manifest-cashier.json",
   "/thc-menu/manifest-manager.json",
   "/thc-menu/manifest-rider.json"
@@ -39,6 +41,13 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+
+  if (url.pathname.endsWith("/version.json")) {
+    event.respondWith(
+      fetch(event.request, { cache: "no-store" }).catch(() => caches.match(event.request))
+    );
+    return;
+  }
 
   if (event.request.mode === "navigate" || url.pathname.endsWith(".html")) {
     event.respondWith(
