@@ -1,5 +1,5 @@
 const CACHE_PREFIX = "thc-menu-cache-";
-const CACHE_VERSION = "2026-12-31-01";
+const CACHE_VERSION = "2026-12-31-02";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const SCOPE_PATH = "/thc-menu/";
 
@@ -8,32 +8,28 @@ const PRECACHE_ASSETS = [
   "/thc-menu/index.html",
   "/thc-menu/version.json",
   "/thc-menu/manifest.json",
-  "/thc-menu/manifest-cashier.json",
-  "/thc-menu/manifest-rider.json",
-  "/thc-menu/manifest-manager.json",
-  "/thc-menu/icon-192.png",
-  "/thc-menu/maribank-qr.jpg"
+  "/thc-menu/icon-192.png"
 ];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_ASSETS))
-      .catch(() => {})
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_ASSETS)).catch(() => {})
   );
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME)
-          .map((k) => caches.delete(k))
-      )
-    )
+    Promise.all([
+      caches.keys().then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME)
+            .map((k) => caches.delete(k))
+        )
+      ),
+      self.registration.navigationPreload?.enable().catch(() => {})
+    ])
   );
   self.clients.claim();
 });
@@ -60,33 +56,37 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first for HTML & version.json so updates and flavor/stock guards never stay stale
   if (isHtmlOrVersionRequest(request, url)) {
     event.respondWith(
-      fetch(request, { cache: "no-store" })
-        .then((response) => {
+      (async () => {
+        try {
+          const preload = await event.preloadResponse;
+          const response = preload || (await fetch(request, { cache: "no-store" }));
           if (response && response.ok) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+            event.waitUntil(
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {})
+            );
           }
           return response;
-        })
-        .catch(async () => {
+        } catch (_e) {
           const cached = await caches.match(request);
           return cached || caches.match("/thc-menu/index.html");
-        })
+        }
+      })()
     );
     return;
   }
 
-  // Stale-while-revalidate for static assets (icons, QR, manifests)
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)
         .then((response) => {
           if (response && response.ok) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+            event.waitUntil(
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {})
+            );
           }
           return response;
         })
