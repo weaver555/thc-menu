@@ -1,8 +1,8 @@
-const CACHE_NAME = "thc-menu-2026-12-30-03";
-const BUILD_ID = "2026-12-30-anim-v3";
+const SW_VERSION = "2026-12-30-03";
+const CACHE_NAME = `thc-menu-${SW_VERSION}`;
 const SCOPE_PREFIX = "/thc-menu/";
 
-const CORE_ASSETS = [
+const PRECACHE_URLS = [
   "/thc-menu/",
   "/thc-menu/index.html",
   "/thc-menu/version.json",
@@ -18,7 +18,7 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(CORE_ASSETS))
+      .then((cache) => cache.addAll(PRECACHE_URLS))
       .catch(() => Promise.resolve())
   );
   self.skipWaiting();
@@ -45,40 +45,54 @@ self.addEventListener("message", (event) => {
   }
 });
 
+function isHtmlOrVersionRequest(request, url) {
+  const accept = request.headers.get("accept") || "";
+  return (
+    request.mode === "navigate" ||
+    accept.includes("text/html") ||
+    url.pathname === "/thc-menu/version.json" ||
+    url.pathname === "/thc-menu/sw.js"
+  );
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (!url.pathname.startsWith(SCOPE_PREFIX)) return;
 
-  // Always bypass cache for version checks and HTML navigations so updates surface fast
-  if (
-    url.pathname.endsWith("/version.json") ||
-    request.mode === "navigate" ||
-    url.pathname === SCOPE_PREFIX ||
-    url.pathname.endsWith("/index.html")
-  ) {
+  // Network-first for HTML, version.json, and sw.js so updates are detected reliably
+  if (isHtmlOrVersionRequest(request, url)) {
     event.respondWith(
-      fetch(request, { cache: "no-store" }).catch(() =>
-        caches.match("/thc-menu/index.html")
-      )
+      fetch(new Request(request, { cache: "no-store" }))
+        .then((response) => {
+          if (response && response.ok && url.pathname !== "/thc-menu/sw.js") {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+          }
+          return response;
+        })
+        .catch(() => caches.match(request).then((cached) => cached || caches.match("/thc-menu/index.html")))
     );
     return;
   }
 
-  // Network-first for same-origin /thc-menu/ assets with cache fallback
-  if (url.pathname.startsWith(SCOPE_PREFIX)) {
-    event.respondWith(
-      fetch(request)
+  // Stale-while-revalidate for manifests, icons, and QR assets
+  event.respondWith(
+    caches.match(request).then((cached) => {
+      const networkFetch = fetch(request)
         .then((response) => {
           if (response && response.ok) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
           }
           return response;
         })
-        .catch(() => caches.match(request))
-    );
-  }
+        .catch(() => cached);
+
+      return cached || networkFetch;
+    })
+  );
 });
