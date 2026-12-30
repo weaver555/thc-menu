@@ -27,8 +27,6 @@
   <title>THC Delivery — THE HANGOVER CHEFS</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <style>
     * { -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -180,6 +178,28 @@
         "Original", "Buffalo", "Cheesy", "Volcano", "Creamy",
         "Buttered Garlic", "Yangnyeom", "Jack Daniels", "Snow Cheese"
       ];
+
+      let leafletLoadPromise = null;
+      function ensureLeafletLoaded() {
+        if (typeof L !== "undefined") return Promise.resolve(L);
+        if (leafletLoadPromise) return leafletLoadPromise;
+        leafletLoadPromise = new Promise((resolve) => {
+          if (!document.querySelector('link[data-thc-leaflet]')) {
+            const link = document.createElement("link");
+            link.rel = "stylesheet";
+            link.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+            link.dataset.thcLeaflet = "1";
+            document.head.appendChild(link);
+          }
+          const script = document.createElement("script");
+          script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+          script.async = true;
+          script.onload = () => resolve(window.L);
+          script.onerror = () => resolve(null);
+          document.head.appendChild(script);
+        });
+        return leafletLoadPromise;
+      }
 
       function normalizeFlavorKey(name) {
         return String(name || "")
@@ -441,10 +461,6 @@
           });
         });
         return { conflicts, conflictKeys };
-      }
-
-      function findSoldOutInCart(cartItems) {
-        return getCartFlavorConflicts(cartItems).conflicts;
       }
 
       function removeSoldOutFromCart() {
@@ -820,6 +836,10 @@
 
       let supabaseClient = null;
       let availabilityChannel = null;
+      let availabilityDebounceTimer = null;
+      let staffReloadDebounceTimer = null;
+      let searchRenderTimer = null;
+      let lastVisibilityRefreshAt = 0;
       let trackingChannel = null;
       let trackingPollTimer = null;
       let staffRealtimeChannel = null;
@@ -832,6 +852,22 @@
       let riderWatchId = null;
       let riderWakeLock = null;
       let riderLastPushAt = 0;
+      let delegatedBound = false;
+
+      function scheduleAvailabilitySync() {
+        clearTimeout(availabilityDebounceTimer);
+        availabilityDebounceTimer = setTimeout(async () => {
+          await refreshLiveAvailability();
+          render();
+        }, 250);
+      }
+
+      function scheduleStaffOrdersReload() {
+        clearTimeout(staffReloadDebounceTimer);
+        staffReloadDebounceTimer = setTimeout(() => {
+          if (state.staffSession && state.entryPortal !== "customer") loadStaffOrders(true);
+        }, 250);
+      }
 
       function setToast(msg) {
         state.toastMessage = msg;
@@ -942,19 +978,9 @@
       function subscribeAvailabilityRealtime() {
         if (!supabaseClient || !state.liveMode || availabilityChannel) return;
         availabilityChannel = supabaseClient.channel("thc-availability-live")
-          .on("postgres_changes", { event: "*", schema: "public", table: "flavor_availability" }, async () => {
-            await syncPublicFlavorAvailability();
-            render();
-          })
-          .on("postgres_changes", { event: "*", schema: "public", table: "payment_methods" }, async () => {
-            await loadPublicPaymentMethods();
-            ensureValidPaymentMethod();
-            render();
-          })
-          .on("postgres_changes", { event: "*", schema: "public", table: "store_status" }, async () => {
-            await loadStoreStatus();
-            render();
-          })
+          .on("postgres_changes", { event: "*", schema: "public", table: "flavor_availability" }, scheduleAvailabilitySync)
+          .on("postgres_changes", { event: "*", schema: "public", table: "payment_methods" }, scheduleAvailabilitySync)
+          .on("postgres_changes", { event: "*", schema: "public", table: "store_status" }, scheduleAvailabilitySync)
           .subscribe();
       }
 
@@ -972,8 +998,7 @@
           state.liveMode = false;
         } finally {
           state.menuLoading = false;
-          if (!silent) render();
-          else render();
+          render();
         }
       }
 
@@ -1162,13 +1187,13 @@
         if (!supabaseClient || !state.liveMode) return;
         if (!staffRealtimeChannel) {
           staffRealtimeChannel = supabaseClient.channel("staff-orders-live")
-            .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, () => loadStaffOrders(true))
+            .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, scheduleStaffOrdersReload)
             .subscribe();
         }
         if (!staffPollTimer) {
           staffPollTimer = setInterval(() => {
             if (document.visibilityState === "visible" && state.staffSession && state.entryPortal !== "customer") loadStaffOrders(true);
-          }, 10000);
+          }, 20000);
         }
       }
 
@@ -1384,13 +1409,15 @@
               .subscribe();
           } catch (_e) {}
         }
-        trackingPollTimer = setInterval(() => pollTrackedOrderNow(lookupKey), 4000);
+        trackingPollTimer = setInterval(() => pollTrackedOrderNow(lookupKey), 8000);
       }
 
-      function mountOrUpdateCustomerMap() {
+      async function mountOrUpdateCustomerMap() {
         const mapEl = document.getElementById("customer-rider-map");
         const ord = state.trackedOrderDetail;
-        if (!mapEl || !ord || String(ord.order_type || "").toLowerCase() !== "delivery" || typeof L === "undefined") { destroyCustomerMap(); return; }
+        if (!mapEl || !ord || String(ord.order_type || "").toLowerCase() !== "delivery") { destroyCustomerMap(); return; }
+        const L = await ensureLeafletLoaded();
+        if (!L || !document.getElementById("customer-rider-map")) return;
         const lat = hasValidCoords(ord.rider_lat, ord.rider_lng) ? Number(ord.rider_lat) : DEFAULT_MAP_CENTER[0];
         const lng = hasValidCoords(ord.rider_lat, ord.rider_lng) ? Number(ord.rider_lng) : DEFAULT_MAP_CENTER[1];
         const coords = [lat, lng];
@@ -1413,9 +1440,11 @@
         }
       }
 
-      function mountOrUpdateInspectorMap(activeDeliveries) {
+      async function mountOrUpdateInspectorMap(activeDeliveries) {
         const mapEl = document.getElementById("manager-inspector-map");
-        if (!mapEl || typeof L === "undefined") { destroyInspectorMap(); return; }
+        if (!mapEl) { destroyInspectorMap(); return; }
+        const L = await ensureLeafletLoaded();
+        if (!L || !document.getElementById("manager-inspector-map")) return;
         const firstWithCoords = activeDeliveries.find((d) => hasValidCoords(d.rider_lat, d.rider_lng));
         const focusCoords = firstWithCoords ? [Number(firstWithCoords.rider_lat), Number(firstWithCoords.rider_lng)] : DEFAULT_MAP_CENTER;
         if (!inspectorMapInstance || !mapEl._leaflet_id) {
@@ -1851,6 +1880,7 @@
         `;
 
         bindEvents();
+        if (typeof window.thcSyncInstallButtons === "function") window.thcSyncInstallButtons();
         if (isCustomerPortal && state.customerTab === "orders") mountOrUpdateCustomerMap();
         else destroyCustomerMap();
         if (state.entryPortal === "manager" && state.staffRole === "manager") mountOrUpdateInspectorMap(riderActiveDeliveries);
@@ -2484,54 +2514,166 @@
       }
 
       function bindEvents() {
-        const $ = (id) => document.getElementById(id);
-        if ($("tab-cust-menu")) $("tab-cust-menu").onclick = () => {
-          state.customerTab = "menu";
-          render();
-          refreshLiveAvailability().then(() => render()).catch(() => {});
-        };
-        if ($("tab-cust-orders")) $("tab-cust-orders").onclick = () => { state.customerTab = "orders"; render(); if (state.trackedOrderDetail) pollTrackedOrderNow(state.lookupTokenInput); };
-        if ($("input-menu-search")) $("input-menu-search").oninput = (e) => { state.searchQuery = e.target.value; render(); };
-        document.querySelectorAll(".btn-category").forEach((b) => b.onclick = () => { state.selectedCategory = b.dataset.cat; render(); });
-        document.querySelectorAll(".btn-add-simple").forEach((b) => b.onclick = () => addToCart(state.menu.find((m) => m.sku === b.dataset.sku), []));
-        document.querySelectorAll(".btn-pick-flavor").forEach((b) => b.onclick = () => openFlavorModal(state.menu.find((m) => m.sku === b.dataset.sku)));
-        if ($("btn-cancel-flavor")) $("btn-cancel-flavor").onclick = () => { state.flavorModalItem = null; render(); };
-        document.querySelectorAll(".btn-flavor-choice").forEach((b) => b.onclick = () => {
-          const fl = b.dataset.flavor;
-          if (!isFlavorAvailable(fl)) return;
-          const maxC = state.flavorModalItem?.flavor_count || 1;
-          if (state.pickedFlavors.includes(fl)) state.pickedFlavors = state.pickedFlavors.filter((x) => x !== fl);
-          else if (state.pickedFlavors.length < maxC) state.pickedFlavors = [...state.pickedFlavors, fl];
-          else if (maxC === 1) state.pickedFlavors = [fl];
-          render();
+        const app = document.getElementById("app");
+        if (!app || delegatedBound) return;
+        delegatedBound = true;
+
+        app.addEventListener("click", async (e) => {
+          const target = e.target;
+          if (!(target instanceof Element)) return;
+
+          if (target.closest("#tab-cust-menu")) {
+            state.customerTab = "menu";
+            render();
+            refreshLiveAvailability().then(() => render()).catch(() => {});
+            return;
+          }
+          if (target.closest("#tab-cust-orders")) {
+            state.customerTab = "orders";
+            render();
+            if (state.trackedOrderDetail) pollTrackedOrderNow(state.lookupTokenInput);
+            return;
+          }
+          const catBtn = target.closest(".btn-category");
+          if (catBtn) { state.selectedCategory = catBtn.dataset.cat; render(); return; }
+
+          const addSimpleBtn = target.closest(".btn-add-simple");
+          if (addSimpleBtn) { addToCart(state.menu.find((m) => m.sku === addSimpleBtn.dataset.sku), []); return; }
+
+          const pickFlavorBtn = target.closest(".btn-pick-flavor");
+          if (pickFlavorBtn) { openFlavorModal(state.menu.find((m) => m.sku === pickFlavorBtn.dataset.sku)); return; }
+
+          if (target.closest("#btn-cancel-flavor")) { state.flavorModalItem = null; render(); return; }
+
+          const flavorChoice = target.closest(".btn-flavor-choice");
+          if (flavorChoice) {
+            const fl = flavorChoice.dataset.flavor;
+            if (!isFlavorAvailable(fl)) return;
+            const maxC = state.flavorModalItem?.flavor_count || 1;
+            if (state.pickedFlavors.includes(fl)) state.pickedFlavors = state.pickedFlavors.filter((x) => x !== fl);
+            else if (state.pickedFlavors.length < maxC) state.pickedFlavors = [...state.pickedFlavors, fl];
+            else if (maxC === 1) state.pickedFlavors = [fl];
+            render();
+            return;
+          }
+          if (target.closest("#btn-confirm-flavor")) { addToCart(state.flavorModalItem, state.pickedFlavors); return; }
+
+          if (target.closest("#btn-open-checkout")) {
+            state.checkoutError = "";
+            await refreshLiveAvailability();
+            state.checkoutOpen = true;
+            render();
+            return;
+          }
+          if (target.closest("#btn-remove-soldout")) { removeSoldOutFromCart(); return; }
+          if (target.closest("#btn-close-checkout")) { clearProofPreview(); state.checkoutOpen = false; render(); return; }
+          if (target.closest("#btn-add-more-items")) { state.checkoutOpen = false; render(); return; }
+
+          const cartQtyBtn = target.closest(".btn-cart-qty");
+          if (cartQtyBtn) { updateCartQty(cartQtyBtn.dataset.cartKey, Number(cartQtyBtn.dataset.delta || 0)); return; }
+
+          const removeBtn = target.closest(".btn-remove-item");
+          if (removeBtn) { removeCartItem(removeBtn.dataset.removeKey); return; }
+
+          const tenderBtn = target.closest(".btn-tender-preset");
+          if (tenderBtn) {
+            const preset = tenderBtn.dataset.tenderPreset;
+            const totalNow = getCartSubtotal() + getEstimatedDeliveryFee();
+            state.checkoutForm.cashTenderAmount = preset === "exact" ? "" : String(Math.max(Number(preset), totalNow));
+            render();
+            return;
+          }
+
+          const orderTypeBtn = target.closest(".btn-order-type");
+          if (orderTypeBtn) { state.checkoutForm.orderType = orderTypeBtn.dataset.orderType; render(); return; }
+
+          const payBtn = target.closest(".btn-pay-method");
+          if (payBtn && !payBtn.hasAttribute("disabled")) {
+            state.checkoutForm.paymentMethod = payBtn.dataset.payMethod;
+            ensureValidPaymentMethod();
+            render();
+            return;
+          }
+
+          if (target.closest("#btn-lookup-order")) { fetchCustomerTracking(state.lookupTokenInput); return; }
+          const histBtn = target.closest(".btn-select-history");
+          if (histBtn) { const ref = histBtn.dataset.selectToken || ""; state.lookupTokenInput = ref; fetchCustomerTracking(ref); return; }
+
+          if (target.closest("#btn-mgr-cancel-edit")) { resetManagerForm(); return; }
+          const editBtn = target.closest(".btn-mgr-edit-item");
+          if (editBtn) { loadItemIntoManagerForm(editBtn.dataset.editSku); return; }
+
+          if (target.closest("#btn-staff-logout")) { staffLogout(); return; }
+          if (target.closest("#btn-staff-refresh")) { loadStaffOrders(false); return; }
+          if (target.closest("#btn-rider-refresh-gps")) { refreshRiderPositionNow(true); return; }
+
+          if (target.closest("#stab-active")) { state.staffTab = "active"; render(); return; }
+          if (target.closest("#stab-stock")) { state.staffTab = "stock"; render(); return; }
+          if (target.closest("#stab-history")) { state.staffTab = "history"; render(); return; }
+          if (target.closest("#rtab-active")) { state.riderTab = "active"; render(); return; }
+          if (target.closest("#rtab-history")) { state.riderTab = "history"; render(); return; }
+
+          const riderStepBtn = target.closest(".btn-rider-step");
+          if (riderStepBtn) {
+            riderAction(state.staffOrders.find((o) => String(o.order_number) === riderStepBtn.dataset.riderOrder), riderStepBtn.dataset.riderNext);
+            return;
+          }
+          const copyBtn = target.closest(".btn-copy-loyverse");
+          if (copyBtn) { copyLoyverseOrder(copyBtn, copyBtn.dataset.loyverseText || "", copyBtn.dataset.orderNum || ""); return; }
+
+          const markPaidBtn = target.closest(".btn-mark-paid");
+          if (markPaidBtn) {
+            staffMarkPaid(state.staffOrders.find((o) => String(o.order_number) === markPaidBtn.dataset.markPaidOrder), markPaidBtn);
+            return;
+          }
+          const decideBtn = target.closest(".btn-decide");
+          if (decideBtn) {
+            staffDecide(state.staffOrders.find((o) => String(o.order_number) === decideBtn.dataset.decideOrder), decideBtn.dataset.accept === "true");
+            return;
+          }
+          const advanceBtn = target.closest(".btn-advance");
+          if (advanceBtn) {
+            staffAdvanceStatus(state.staffOrders.find((o) => String(o.order_number) === advanceBtn.dataset.statusOrder), advanceBtn.dataset.nextStatus, advanceBtn);
+            return;
+          }
+          const storeBtn = target.closest("#btn-toggle-store-open");
+          if (storeBtn) { staffToggleStoreOpen(storeBtn.dataset.nextOpen === "true"); return; }
+
+          const pmBtn = target.closest(".btn-toggle-pm");
+          if (pmBtn) { staffTogglePaymentMethod(pmBtn.dataset.pmMethod, pmBtn.dataset.nextAvail === "true"); return; }
+
+          const flBtn = target.closest(".btn-toggle-flavor");
+          if (flBtn) { staffToggleFlavor(flBtn.dataset.flavorName, flBtn.dataset.nextAvail === "true"); return; }
+
+          const stockBtn = target.closest(".btn-toggle-stock");
+          if (stockBtn) { staffToggleStock(stockBtn.dataset.stockSku, stockBtn.dataset.nextAvail === "true"); return; }
         });
-        if ($("btn-confirm-flavor")) $("btn-confirm-flavor").onclick = () => addToCart(state.flavorModalItem, state.pickedFlavors);
-        if ($("btn-open-checkout")) $("btn-open-checkout").onclick = async () => {
-          state.checkoutError = "";
-          await refreshLiveAvailability();
-          state.checkoutOpen = true;
-          render();
-        };
-        if ($("btn-remove-soldout")) $("btn-remove-soldout").onclick = removeSoldOutFromCart;
-        if ($("btn-close-checkout")) $("btn-close-checkout").onclick = () => { clearProofPreview(); state.checkoutOpen = false; render(); };
-        if ($("btn-add-more-items")) $("btn-add-more-items").onclick = () => { state.checkoutOpen = false; render(); };
-        document.querySelectorAll(".btn-cart-qty").forEach((b) => b.onclick = () => updateCartQty(b.dataset.cartKey, Number(b.dataset.delta || 0)));
-        document.querySelectorAll(".btn-remove-item").forEach((b) => b.onclick = () => removeCartItem(b.dataset.removeKey));
-        document.querySelectorAll(".btn-tender-preset").forEach((b) => b.onclick = () => {
-          const preset = b.dataset.tenderPreset;
-          const totalNow = getCartSubtotal() + getEstimatedDeliveryFee();
-          state.checkoutForm.cashTenderAmount = preset === "exact" ? "" : String(Math.max(Number(preset), totalNow));
-          render();
-        });
-        document.querySelectorAll(".btn-order-type").forEach((b) => b.onclick = () => { state.checkoutForm.orderType = b.dataset.orderType; render(); });
-        document.querySelectorAll(".btn-pay-method").forEach((b) => b.onclick = () => {
-          if (state.paymentMethods[b.dataset.payMethod]?.available === false) return;
-          state.checkoutForm.paymentMethod = b.dataset.payMethod;
-          ensureValidPaymentMethod();
-          render();
-        });
-        if ($("form-customer-checkout")) {
-          $("form-customer-checkout").oninput = (e) => {
+
+        app.addEventListener("input", (e) => {
+          const target = e.target;
+          if (!(target instanceof Element)) return;
+
+          if (target.id === "input-menu-search") {
+            state.searchQuery = target.value;
+            clearTimeout(searchRenderTimer);
+            searchRenderTimer = setTimeout(() => render(), 120);
+            return;
+          }
+          if (target.id === "input-mgr-menu-search") {
+            state.managerMenuSearch = target.value;
+            clearTimeout(searchRenderTimer);
+            searchRenderTimer = setTimeout(() => {
+              render();
+              const inp = document.getElementById("input-mgr-menu-search");
+              if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+            }, 120);
+            return;
+          }
+          if (target.id === "input-lookup-token") { state.lookupTokenInput = target.value; return; }
+          if (target.classList.contains("input-fee-draft")) { state.feeDrafts[target.dataset.feeOrder] = target.value; return; }
+
+          if (target.closest("#form-customer-checkout")) {
+            const $ = (id) => document.getElementById(id);
             if ($("input-cust-name")) state.checkoutForm.customerName = $("input-cust-name").value;
             if ($("input-cust-phone")) state.checkoutForm.phone = $("input-cust-phone").value;
             if ($("select-delivery-loc")) state.checkoutForm.deliveryLocation = $("select-delivery-loc").value;
@@ -2539,95 +2681,90 @@
             if ($("input-cash-tender")) state.checkoutForm.cashTenderAmount = $("input-cash-tender").value;
             if ($("input-pay-ref")) state.checkoutForm.paymentReference = $("input-pay-ref").value;
             if ($("input-order-notes")) state.checkoutForm.notes = $("input-order-notes").value;
-            if (e.target && e.target.id === "input-cash-tender") render();
-          };
-          $("form-customer-checkout").onchange = (e) => {
-            if (e.target.id === "input-pay-proof") {
-              const file = e.target.files?.[0] || null;
-              if (state.checkoutForm.proofPreviewUrl) {
-                try { URL.revokeObjectURL(state.checkoutForm.proofPreviewUrl); } catch (_e) {}
-              }
-              state.checkoutForm.proofFile = file;
-              state.checkoutForm.proofPreviewUrl = file ? URL.createObjectURL(file) : "";
-              render();
+            if (target.id === "input-cash-tender") {
+              clearTimeout(searchRenderTimer);
+              searchRenderTimer = setTimeout(() => render(), 120);
             }
-            if (e.target.id === "select-delivery-loc") { state.checkoutForm.deliveryLocation = e.target.value; render(); }
-          };
-          $("form-customer-checkout").onsubmit = handleCustomerCheckoutSubmit;
-        }
-        if ($("input-lookup-token")) {
-          $("input-lookup-token").oninput = (e) => { state.lookupTokenInput = e.target.value; };
-          $("input-lookup-token").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); fetchCustomerTracking(state.lookupTokenInput); } };
-        }
-        if ($("btn-lookup-order")) $("btn-lookup-order").onclick = () => fetchCustomerTracking(state.lookupTokenInput);
-        document.querySelectorAll(".btn-select-history").forEach((b) => b.onclick = () => { const ref = b.dataset.selectToken || ""; state.lookupTokenInput = ref; fetchCustomerTracking(ref); });
-        if ($("form-manager-menu")) {
-          $("form-manager-menu").oninput = () => {
+            return;
+          }
+
+          if (target.closest("#form-manager-menu")) {
+            const $ = (id) => document.getElementById(id);
             if (!state.editingSku && $("mgr-sku")) state.menuDraft.sku = $("mgr-sku").value;
             if ($("mgr-name")) state.menuDraft.name = $("mgr-name").value;
             if ($("mgr-price")) state.menuDraft.price = $("mgr-price").value;
             if ($("mgr-desc")) state.menuDraft.desc = $("mgr-desc").value;
             if ($("mgr-new-category")) state.menuDraft.newCategoryName = $("mgr-new-category").value;
             if ($("mgr-flavor-count")) state.menuDraft.flavorCount = Number($("mgr-flavor-count").value) || 1;
-          };
-          $("form-manager-menu").onchange = (e) => {
-            if (e.target.id === "mgr-category") {
-              if (e.target.value === NEW_CATEGORY_SENTINEL) { state.menuDraft.isNewCategory = true; state.menuDraft.newCategoryName = ""; }
-              else { state.menuDraft.isNewCategory = false; state.menuDraft.category = e.target.value; }
-              render();
-              if (e.target.value === NEW_CATEGORY_SENTINEL) setTimeout(() => document.getElementById("mgr-new-category")?.focus(), 0);
+            return;
+          }
+
+          if (target.closest("#form-staff-login")) {
+            state.staffEmail = document.getElementById("input-staff-email")?.value || "";
+            state.staffPassword = document.getElementById("input-staff-password")?.value || "";
+          }
+        });
+
+        app.addEventListener("change", (e) => {
+          const target = e.target;
+          if (!(target instanceof Element)) return;
+
+          if (target.id === "input-pay-proof") {
+            const file = target.files?.[0] || null;
+            if (state.checkoutForm.proofPreviewUrl) {
+              try { URL.revokeObjectURL(state.checkoutForm.proofPreviewUrl); } catch (_e) {}
             }
-            if (e.target.id === "mgr-req-flavor") {
-              state.menuDraft.requiresFlavor = e.target.checked;
-              state.menuDraft.flavorCount = e.target.checked ? Math.max(1, state.menuDraft.flavorCount || 1) : 0;
-              render();
-            }
-            if (e.target.id === "mgr-photo") {
-              const file = e.target.files?.[0] || null;
-              clearMenuDraftPreview();
-              state.menuDraft.photoFile = file;
-              if (file) { state.menuDraft.previewUrl = URL.createObjectURL(file); render(); }
-            }
-          };
-          $("form-manager-menu").onsubmit = managerSaveMenuItem;
-        }
-        if ($("btn-mgr-cancel-edit")) $("btn-mgr-cancel-edit").onclick = resetManagerForm;
-        if ($("input-mgr-menu-search")) {
-          $("input-mgr-menu-search").oninput = (e) => {
-            state.managerMenuSearch = e.target.value;
+            state.checkoutForm.proofFile = file;
+            state.checkoutForm.proofPreviewUrl = file ? URL.createObjectURL(file) : "";
             render();
-            const inp = document.getElementById("input-mgr-menu-search");
-            if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
-          };
-        }
-        document.querySelectorAll(".btn-mgr-edit-item").forEach((b) => b.onclick = () => loadItemIntoManagerForm(b.dataset.editSku));
-        if ($("form-staff-login")) {
-          $("form-staff-login").oninput = () => { state.staffEmail = $("input-staff-email")?.value || ""; state.staffPassword = $("input-staff-password")?.value || ""; };
-          $("form-staff-login").onsubmit = staffLogin;
-        }
-        if ($("btn-staff-logout")) $("btn-staff-logout").onclick = staffLogout;
-        if ($("btn-staff-refresh")) $("btn-staff-refresh").onclick = () => loadStaffOrders(false);
-        if ($("btn-rider-refresh-gps")) $("btn-rider-refresh-gps").onclick = () => refreshRiderPositionNow(true);
-        if ($("stab-active")) $("stab-active").onclick = () => { state.staffTab = "active"; render(); };
-        if ($("stab-stock")) $("stab-stock").onclick = () => { state.staffTab = "stock"; render(); };
-        if ($("stab-history")) $("stab-history").onclick = () => { state.staffTab = "history"; render(); };
-        if ($("rtab-active")) $("rtab-active").onclick = () => { state.riderTab = "active"; render(); };
-        if ($("rtab-history")) $("rtab-history").onclick = () => { state.riderTab = "history"; render(); };
-        document.querySelectorAll(".btn-rider-step").forEach((b) => b.onclick = () => riderAction(state.staffOrders.find((o) => String(o.order_number) === b.dataset.riderOrder), b.dataset.riderNext));
-        document.querySelectorAll(".btn-copy-loyverse").forEach((b) => b.onclick = () => copyLoyverseOrder(b, b.dataset.loyverseText || "", b.dataset.orderNum || ""));
-        document.querySelectorAll(".input-fee-draft").forEach((inp) => inp.oninput = () => { state.feeDrafts[inp.dataset.feeOrder] = inp.value; });
-        document.querySelectorAll(".btn-mark-paid").forEach((b) => b.onclick = () => staffMarkPaid(state.staffOrders.find((o) => String(o.order_number) === b.dataset.markPaidOrder), b));
-        document.querySelectorAll(".btn-decide").forEach((b) => b.onclick = () => staffDecide(state.staffOrders.find((o) => String(o.order_number) === b.dataset.decideOrder), b.dataset.accept === "true"));
-        document.querySelectorAll(".btn-advance").forEach((b) => b.onclick = () => staffAdvanceStatus(state.staffOrders.find((o) => String(o.order_number) === b.dataset.statusOrder), b.dataset.nextStatus, b));
-        if ($("btn-toggle-store-open")) $("btn-toggle-store-open").onclick = () => staffToggleStoreOpen($("btn-toggle-store-open").dataset.nextOpen === "true");
-        document.querySelectorAll(".btn-toggle-pm").forEach((b) => b.onclick = () => staffTogglePaymentMethod(b.dataset.pmMethod, b.dataset.nextAvail === "true"));
-        document.querySelectorAll(".btn-toggle-flavor").forEach((b) => b.onclick = () => staffToggleFlavor(b.dataset.flavorName, b.dataset.nextAvail === "true"));
-        document.querySelectorAll(".btn-toggle-stock").forEach((b) => b.onclick = () => staffToggleStock(b.dataset.stockSku, b.dataset.nextAvail === "true"));
+            return;
+          }
+          if (target.id === "select-delivery-loc") { state.checkoutForm.deliveryLocation = target.value; render(); return; }
+
+          if (target.id === "mgr-category") {
+            if (target.value === NEW_CATEGORY_SENTINEL) { state.menuDraft.isNewCategory = true; state.menuDraft.newCategoryName = ""; }
+            else { state.menuDraft.isNewCategory = false; state.menuDraft.category = target.value; }
+            render();
+            if (target.value === NEW_CATEGORY_SENTINEL) setTimeout(() => document.getElementById("mgr-new-category")?.focus(), 0);
+            return;
+          }
+          if (target.id === "mgr-req-flavor") {
+            state.menuDraft.requiresFlavor = target.checked;
+            state.menuDraft.flavorCount = target.checked ? Math.max(1, state.menuDraft.flavorCount || 1) : 0;
+            render();
+            return;
+          }
+          if (target.id === "mgr-photo") {
+            const file = target.files?.[0] || null;
+            clearMenuDraftPreview();
+            state.menuDraft.photoFile = file;
+            if (file) { state.menuDraft.previewUrl = URL.createObjectURL(file); render(); }
+          }
+        });
+
+        app.addEventListener("keydown", (e) => {
+          if (e.target instanceof Element && e.target.id === "input-lookup-token" && e.key === "Enter") {
+            e.preventDefault();
+            fetchCustomerTracking(state.lookupTokenInput);
+          }
+        });
+
+        app.addEventListener("submit", (e) => {
+          if (e.target instanceof Element) {
+            if (e.target.id === "form-customer-checkout") handleCustomerCheckoutSubmit(e);
+            else if (e.target.id === "form-manager-menu") managerSaveMenuItem(e);
+            else if (e.target.id === "form-staff-login") staffLogin(e);
+          }
+        });
       }
 
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible") {
-          refreshLiveAvailability().then(() => render()).catch(() => {});
+          const now = Date.now();
+          if (now - lastVisibilityRefreshAt > 15000) {
+            lastVisibilityRefreshAt = now;
+            refreshLiveAvailability().then(() => render()).catch(() => {});
+          }
           if (state.trackedOrderDetail) pollTrackedOrderNow(state.lookupTokenInput || state.trackedOrderDetail.tracking_token || state.trackedOrderDetail.order_number);
           if (state.staffSession && state.entryPortal !== "customer") loadStaffOrders(true);
         }
@@ -2640,8 +2777,8 @@
 
   <script>
     (function () {
-      const APP_BUILD_ID = "2026-12-31-strict-v1";
-      const SW_VERSION = "2026-12-30-03";
+      const APP_BUILD_ID = "2026-12-31-strict-v2";
+      const SW_VERSION = "2026-12-31-02";
       const updateBanner = document.getElementById("thc-update-banner");
       const updateDetail = document.getElementById("thc-update-detail");
       const updateNowBtn = document.getElementById("thc-update-now-btn");
@@ -2766,6 +2903,7 @@
           btn.style.alignItems = "center";
         });
       }
+      window.thcSyncInstallButtons = syncInstallButtons;
 
       function triggerApkDownload() {
         const filename = `${appTitle.replace(/\s+/g, "-")}.apk`;
@@ -2809,10 +2947,6 @@
           if (event.target === iosModal) iosModal.style.display = "none";
         });
       }
-
-      const observer = new MutationObserver(syncInstallButtons);
-      const appRoot = document.getElementById("app");
-      if (appRoot) observer.observe(appRoot, { childList: true });
 
       syncInstallButtons();
     })();
