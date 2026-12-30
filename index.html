@@ -70,6 +70,63 @@
       white-space: nowrap;
       margin-top: -4px;
     }
+
+    /* Subtle high-tech skeleton loader */
+    .thc-skel-card {
+      border-radius: 16px;
+      padding: 16px;
+      background: #ffffff;
+      border: 1px solid rgba(120, 53, 15, 0.14);
+      display: grid;
+      gap: 10px;
+    }
+    .thc-skel-line {
+      position: relative;
+      overflow: hidden;
+      border-radius: 8px;
+      background: #f3ece0;
+    }
+    .thc-skel-line::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      transform: translateX(-100%);
+      background: linear-gradient(90deg, transparent 0%, rgba(245, 158, 11, 0.25) 50%, transparent 100%);
+      animation: thc-scan 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+    @keyframes thc-scan { 100% { transform: translateX(100%); } }
+
+    /* Precision HUD order confirmation check */
+    .thc-hud-check { width: 58px; height: 58px; margin: 0 auto 6px; display: block; }
+    .thc-hud-ring {
+      fill: none; stroke: #059669; stroke-width: 3.2;
+      stroke-dasharray: 151; stroke-dashoffset: 151;
+      transform: rotate(-90deg); transform-origin: 50% 50%;
+      animation: thc-stroke 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .thc-hud-tick {
+      fill: none; stroke: #059669; stroke-width: 3.6;
+      stroke-linecap: round; stroke-linejoin: round;
+      stroke-dasharray: 44; stroke-dashoffset: 44;
+      animation: thc-stroke 0.28s cubic-bezier(0.22, 1, 0.36, 1) 0.2s forwards;
+    }
+    @keyframes thc-stroke { to { stroke-dashoffset: 0; } }
+
+    /* Cashier Paid / Complete state lock */
+    .thc-btn-locked {
+      background-color: #059669 !important;
+      color: #ffffff !important;
+      border-color: #047857 !important;
+      box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25);
+      transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .thc-skel-line::after, .thc-hud-ring, .thc-hud-tick {
+        animation: none !important;
+        stroke-dashoffset: 0 !important;
+      }
+    }
   </style>
 </head>
 <body class="bg-[#fbf7f0] text-[#1f1914]">
@@ -94,7 +151,7 @@
     <div class="w-full max-w-md rounded-2xl bg-amber-500 text-[#1f1914] p-3.5 shadow-xl border border-amber-600/30 flex items-center justify-between gap-3">
       <div class="text-xs font-bold leading-tight">
         <div class="font-extrabold uppercase">Update Available</div>
-        <div>A newer version of THC Delivery is ready.</div>
+        <div id="thc-update-detail">A newer version of THC is ready with updated UI.</div>
       </div>
       <button id="thc-update-now-btn" type="button"
         class="px-3.5 py-2 rounded-xl bg-[#1f1914] text-amber-300 font-extrabold text-xs shrink-0">
@@ -141,6 +198,47 @@
       }
       function writeJsonStorage(key, value) {
         try { safeSetStorage(key, JSON.stringify(value)); } catch (_e) {}
+      }
+
+      function renderTechSkeleton(count = 4) {
+        return Array.from({ length: count }, () => `
+          <div class="thc-skel-card" aria-hidden="true">
+            <div class="thc-skel-line h-36 w-full"></div>
+            <div class="flex justify-between gap-2">
+              <div class="thc-skel-line h-3 w-24"></div>
+              <div class="thc-skel-line h-3 w-16"></div>
+            </div>
+            <div class="thc-skel-line h-4 w-3/4"></div>
+            <div class="thc-skel-line h-3 w-1/2"></div>
+          </div>
+        `).join("");
+      }
+
+      function renderOrderSuccessHud(orderNumber, trackingCode) {
+        const label = orderNumber ? `Order #${escapeHtml(orderNumber)} Confirmed` : "Order Confirmed";
+        return `
+          <div class="rounded-2xl bg-emerald-50/90 border border-emerald-300 p-4 text-center space-y-1 shadow-sm">
+            <svg class="thc-hud-check" viewBox="0 0 60 60" aria-hidden="true">
+              <circle class="thc-hud-ring" cx="30" cy="30" r="24" />
+              <path class="thc-hud-tick" d="M19 31 L27 39 L42 22" />
+            </svg>
+            <div class="text-sm font-extrabold text-emerald-900">${label}</div>
+            <div class="text-xs text-emerald-800">${trackingCode ? `Tracking Code: <strong>${escapeHtml(trackingCode)}</strong> • ` : ""}Sent to kitchen queue</div>
+          </div>
+        `;
+      }
+
+      function lockCashierAction(btn, doneLabel) {
+        if (!btn || btn.dataset.locked === "1") return;
+        btn.dataset.locked = "1";
+        const prev = btn.innerHTML;
+        btn.classList.add("thc-btn-locked");
+        btn.innerHTML = `✓ ${doneLabel}`;
+        setTimeout(() => {
+          btn.classList.remove("thc-btn-locked");
+          btn.innerHTML = prev;
+          delete btn.dataset.locked;
+        }, 1300);
       }
 
       function buildDefaultFlavorAvailability() {
@@ -442,16 +540,9 @@
             canvas.height = height;
             const ctx = canvas.getContext("2d");
             ctx.drawImage(img, 0, 0, width, height);
-            canvas.toBlob(
-              (blob) => resolve(blob || file),
-              "image/jpeg",
-              quality
-            );
+            canvas.toBlob((blob) => resolve(blob || file), "image/jpeg", quality);
           };
-          img.onerror = () => {
-            URL.revokeObjectURL(url);
-            resolve(file);
-          };
+          img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
           img.src = url;
         });
       }
@@ -502,11 +593,9 @@
           : "CASH";
 
         const refLine = order.payment_reference ? `REF #: ${order.payment_reference}` : "";
-
         const notes = String(
           order.notes ?? order.customer_notes ?? order.instructions ?? order.other_instructions ?? ""
         ).trim();
-
         const tender = extractCashTenderFromNotes(order);
         const changeLine = String(order.payment_method || "").toLowerCase() === "cash" && tender !== null && Number.isFinite(tender)
           ? `CASH TENDER: ${formatPeso(tender)} | EST. CHANGE: ${formatPeso(Math.max(0, tender - computedTotal))}`
@@ -520,11 +609,9 @@
           `ORDER/S: ${ordersList}`,
           `CASH AMOUNT: ${formatPeso(computedTotal)} [${payLabel}]`
         ];
-
         if (refLine) lines.push(refLine);
         if (changeLine) lines.push(changeLine);
         if (notes) lines.push(`NOTES / INSTRUCTIONS: ${notes}`);
-
         return lines.join("\n");
       }
 
@@ -608,6 +695,8 @@
         closedMessage: "We are closed for now",
         scheduleNote: "We are open at 4pm up 2am and close Saturday.",
         customerTab: "menu",
+        menuLoading: true,
+        orderJustPlacedBanner: null,
         staffTab: "active",
         riderTab: "active",
         selectedCategory: "All",
@@ -770,6 +859,7 @@
       }
 
       async function initSupabase(silent) {
+        state.menuLoading = true;
         try {
           supabaseClient = window.supabase.createClient(state.sbUrl.trim(), state.sbAnonKey.trim());
           state.liveMode = true;
@@ -783,10 +873,12 @@
             syncPublicFlavorAvailability(),
             loadPublicPaymentMethods()
           ]);
-          if (!silent) render();
         } catch (_err) {
           state.liveMode = false;
-          render();
+        } finally {
+          state.menuLoading = false;
+          if (!silent) render();
+          else render();
         }
       }
 
@@ -1390,6 +1482,7 @@
           state.checkoutForm.notes = "";
           clearProofPreview();
           state.customerTab = "orders";
+          state.orderJustPlacedBanner = { orderNumber, trackingCode, ts: Date.now() };
           state.lookupTokenInput = trackingToken || trackingCode || orderNumber;
           await fetchCustomerTracking(state.lookupTokenInput);
           setToast("Order submitted! Tracking live.");
@@ -1474,16 +1567,17 @@
         } catch (err) { setToast("Action failed: " + err.message); }
       }
 
-      async function staffMarkPaid(order) {
+      async function staffMarkPaid(order, btnEl) {
         try {
           const { error } = await supabaseClient.rpc("staff_mark_order_paid", { p_order_number: String(order.order_number) });
           if (error) throw error;
+          if (btnEl) lockCashierAction(btnEl, "Paid");
           await loadStaffOrders();
           setToast(`Order #${order.order_number} marked PAID.`);
         } catch (err) { setToast("Could not mark paid: " + err.message); }
       }
 
-      async function staffAdvanceStatus(order, nextStatus) {
+      async function staffAdvanceStatus(order, nextStatus, btnEl) {
         if (nextStatus !== "cancelled" && isElectronicMethod(order.payment_method) && !isOrderPaid(order)) {
           setToast("Mark Paid first before advancing a GCash/MariBank order.");
           return;
@@ -1495,6 +1589,7 @@
             p_cash_collected: nextStatus === "completed" && String(order.payment_method || "").toLowerCase() === "cash"
           });
           if (error) throw error;
+          if (nextStatus === "completed" && btnEl) lockCashierAction(btnEl, "Completed");
           await loadStaffOrders();
           setToast(nextStatus === "ready" && String(order.order_type || "").toLowerCase() === "delivery"
             ? "Sent to Rider Portal!" : `Order updated to ${nextStatus}.`);
@@ -1707,9 +1802,11 @@
           const ordTotal = ord ? (ord.total_amount !== null && ord.total_amount !== undefined ? Number(ord.total_amount) : ordSubtotal + ordFee) : 0;
           const ordPayMethod = ord?.payment_method || localOrdMatch?.payment_method || "cash";
           const ordPayStatus = ord?.payment_status || "unpaid";
+          const showPlacedHud = state.orderJustPlacedBanner && (Date.now() - state.orderJustPlacedBanner.ts < 60000);
 
           return `
             <div class="space-y-4">
+              ${showPlacedHud ? renderOrderSuccessHud(state.orderJustPlacedBanner.orderNumber, state.orderJustPlacedBanner.trackingCode) : ""}
               <section class="rounded-2xl bg-white border border-amber-900/15 p-4 space-y-3 shadow-sm">
                 <h2 class="text-base font-extrabold text-[#1f1914]">Track Order & Live Rider</h2>
                 <div class="flex gap-2">
@@ -1800,28 +1897,32 @@
             <div class="flex gap-2 overflow-x-auto pb-1 scroll-smooth-ios">
               ${categoriesList.map((cat) => `<button data-cat="${escapeHtml(cat)}" class="btn-category tap-target px-3.5 rounded-full text-xs font-bold whitespace-nowrap border ${state.selectedCategory === cat ? "bg-amber-500 text-[#1f1914] border-amber-600/30" : "bg-white text-stone-700 border-amber-900/15"}">${escapeHtml(cat)}</button>`).join("")}
             </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              ${filteredMenu.map((item) => {
-                const inCartQty = state.cart.filter((c) => c.sku === item.sku).reduce((s, c) => s + c.quantity, 0);
-                const canOrder = item.available && !state.renovationMode;
-                return `
-                  <div class="rounded-2xl bg-white border ${item.available ? "border-amber-900/15 shadow-sm" : "border-stone-200 opacity-60"} p-4 flex flex-col justify-between gap-3">
-                    <div class="space-y-2">
-                      <img src="${escapeHtml(item.image_url || "icon-192.png")}" loading="lazy" alt="${escapeHtml(item.name)}" class="w-full h-36 rounded-xl object-cover bg-[#fbf7f0] border border-amber-900/10" onerror="this.onerror=null;this.src='icon-192.png';" />
-                      <div class="flex justify-between"><span class="text-[11px] font-bold uppercase text-amber-800">${escapeHtml(item.category)}</span><span class="text-[11px] font-semibold ${item.available ? "text-emerald-700" : "text-rose-700"}">${item.available ? "Available" : "Sold Out"}</span></div>
-                      <h3 class="text-base font-extrabold text-[#1f1914]">${escapeHtml(item.name)}</h3>
-                      <p class="text-xs text-stone-500">${escapeHtml(item.desc || "")}</p>
+            ${state.menuLoading ? `
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">${renderTechSkeleton(4)}</div>
+            ` : `
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                ${filteredMenu.map((item) => {
+                  const inCartQty = state.cart.filter((c) => c.sku === item.sku).reduce((s, c) => s + c.quantity, 0);
+                  const canOrder = item.available && !state.renovationMode;
+                  return `
+                    <div class="rounded-2xl bg-white border ${item.available ? "border-amber-900/15 shadow-sm" : "border-stone-200 opacity-60"} p-4 flex flex-col justify-between gap-3">
+                      <div class="space-y-2">
+                        <img src="${escapeHtml(item.image_url || "icon-192.png")}" loading="lazy" alt="${escapeHtml(item.name)}" class="w-full h-36 rounded-xl object-cover bg-[#fbf7f0] border border-amber-900/10" onerror="this.onerror=null;this.src='icon-192.png';" />
+                        <div class="flex justify-between"><span class="text-[11px] font-bold uppercase text-amber-800">${escapeHtml(item.category)}</span><span class="text-[11px] font-semibold ${item.available ? "text-emerald-700" : "text-rose-700"}">${item.available ? "Available" : "Sold Out"}</span></div>
+                        <h3 class="text-base font-extrabold text-[#1f1914]">${escapeHtml(item.name)}</h3>
+                        <p class="text-xs text-stone-500">${escapeHtml(item.desc || "")}</p>
+                      </div>
+                      <div class="flex items-center justify-between pt-2 border-t border-amber-900/10">
+                        <span class="text-base font-extrabold text-amber-800">${formatPeso(item.price)}</span>
+                        ${canOrder
+                          ? `<button data-sku="${escapeHtml(item.sku)}" class="${item.requires_flavor ? "btn-pick-flavor" : "btn-add-simple"} tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1f1914] font-extrabold text-xs">${item.requires_flavor ? "Choose Flavor" : "Add to Cart"}${inCartQty > 0 ? ` (${inCartQty})` : ""}</button>`
+                          : `<button disabled class="tap-target px-3 rounded-xl bg-[#f6efe2] text-stone-400 text-xs font-bold">${state.renovationMode ? "Upgrading" : "Sold Out"}</button>`}
+                      </div>
                     </div>
-                    <div class="flex items-center justify-between pt-2 border-t border-amber-900/10">
-                      <span class="text-base font-extrabold text-amber-800">${formatPeso(item.price)}</span>
-                      ${canOrder
-                        ? `<button data-sku="${escapeHtml(item.sku)}" class="${item.requires_flavor ? "btn-pick-flavor" : "btn-add-simple"} tap-target px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1f1914] font-extrabold text-xs">${item.requires_flavor ? "Choose Flavor" : "Add to Cart"}${inCartQty > 0 ? ` (${inCartQty})` : ""}</button>`
-                        : `<button disabled class="tap-target px-3 rounded-xl bg-[#f6efe2] text-stone-400 text-xs font-bold">${state.renovationMode ? "Upgrading" : "Sold Out"}</button>`}
-                    </div>
-                  </div>
-                `;
-              }).join("")}
-            </div>
+                  `;
+                }).join("")}
+              </div>
+            `}
           </div>
         `;
       }
@@ -1965,7 +2066,7 @@
               <div class="rounded-xl bg-[#fbf7f0] border ${paid ? "border-emerald-300" : "border-amber-300"} p-3 text-xs space-y-2">
                 <div class="flex justify-between items-center gap-2">
                   <span>Method: <strong class="text-amber-900">${escapeHtml(paymentLabel(ord.payment_method))}</strong> • <strong class="${paid ? "text-emerald-700" : "text-amber-800"}">${paid ? "PAID" : "UNPAID"}</strong></span>
-                  ${!paid ? `<button type="button" data-mark-paid-order="${escapeHtml(ord.order_number)}" class="btn-mark-paid tap-target px-3 rounded-lg bg-emerald-600 text-white font-extrabold">✓ Mark Paid</button>` : `<span class="text-emerald-700 font-bold">Verified</span>`}
+                  ${!paid ? `<button type="button" data-mark-paid-order="${escapeHtml(ord.order_number)}" class="btn-mark-paid tap-target px-3 rounded-lg bg-emerald-600 text-white font-extrabold">✓ Mark Paid</button>` : `<span class="text-emerald-700 font-bold">✓ Paid</span>`}
                 </div>
                 ${ord.payment_reference ? `<div class="text-xs font-bold text-stone-700">Ref #: <span class="text-amber-900 select-all">${escapeHtml(ord.payment_reference)}</span></div>` : ""}
                 ${proofUrl ? `
@@ -2312,9 +2413,9 @@
         document.querySelectorAll(".btn-rider-step").forEach((b) => b.onclick = () => riderAction(state.staffOrders.find((o) => String(o.order_number) === b.dataset.riderOrder), b.dataset.riderNext));
         document.querySelectorAll(".btn-copy-loyverse").forEach((b) => b.onclick = () => copyLoyverseOrder(b, b.dataset.loyverseText || "", b.dataset.orderNum || ""));
         document.querySelectorAll(".input-fee-draft").forEach((inp) => inp.oninput = () => { state.feeDrafts[inp.dataset.feeOrder] = inp.value; });
-        document.querySelectorAll(".btn-mark-paid").forEach((b) => b.onclick = () => staffMarkPaid(state.staffOrders.find((o) => String(o.order_number) === b.dataset.markPaidOrder)));
+        document.querySelectorAll(".btn-mark-paid").forEach((b) => b.onclick = () => staffMarkPaid(state.staffOrders.find((o) => String(o.order_number) === b.dataset.markPaidOrder), b));
         document.querySelectorAll(".btn-decide").forEach((b) => b.onclick = () => staffDecide(state.staffOrders.find((o) => String(o.order_number) === b.dataset.decideOrder), b.dataset.accept === "true"));
-        document.querySelectorAll(".btn-advance").forEach((b) => b.onclick = () => staffAdvanceStatus(state.staffOrders.find((o) => String(o.order_number) === b.dataset.statusOrder), b.dataset.nextStatus));
+        document.querySelectorAll(".btn-advance").forEach((b) => b.onclick = () => staffAdvanceStatus(state.staffOrders.find((o) => String(o.order_number) === b.dataset.statusOrder), b.dataset.nextStatus, b));
         if ($("btn-toggle-store-open")) $("btn-toggle-store-open").onclick = () => staffToggleStoreOpen($("btn-toggle-store-open").dataset.nextOpen === "true");
         document.querySelectorAll(".btn-toggle-pm").forEach((b) => b.onclick = () => staffTogglePaymentMethod(b.dataset.pmMethod, b.dataset.nextAvail === "true"));
         document.querySelectorAll(".btn-toggle-flavor").forEach((b) => b.onclick = () => staffToggleFlavor(b.dataset.flavorName, b.dataset.nextAvail === "true"));
@@ -2335,56 +2436,92 @@
 
   <script>
     (function () {
-      if (!("serviceWorker" in navigator)) return;
-
-      const SW_VERSION = "2026-12-24-01"; // match sw.js
+      const APP_BUILD_ID = "2026-12-30-anim-v1";
+      const SW_VERSION = "2026-12-30-01";
       const updateBanner = document.getElementById("thc-update-banner");
+      const updateDetail = document.getElementById("thc-update-detail");
       const updateNowBtn = document.getElementById("thc-update-now-btn");
 
       let waitingWorker = null;
       let refreshing = false;
 
-      function showUpdatePrompt(worker) {
-        if (!worker) return;
-        waitingWorker = worker;
+      function showUpdatePrompt(worker, reasonText) {
+        waitingWorker = worker || null;
+        if (updateDetail && reasonText) updateDetail.textContent = reasonText;
         if (updateBanner) updateBanner.style.display = "flex";
       }
 
-      navigator.serviceWorker.addEventListener("controllerchange", () => {
-        if (refreshing) return;
-        refreshing = true;
-        window.location.reload();
-      });
-
-      if (updateNowBtn) {
-        updateNowBtn.addEventListener("click", () => {
-          if (waitingWorker) waitingWorker.postMessage({ type: "SKIP_WAITING" });
-          else window.location.reload();
-        });
+      async function applyAppUpdate() {
+        if (waitingWorker) {
+          waitingWorker.postMessage({ type: "SKIP_WAITING" });
+        }
+        if ("caches" in window) {
+          try {
+            const keys = await caches.keys();
+            await Promise.all(keys.map((k) => caches.delete(k)));
+          } catch (_e) {}
+        }
+        if (!waitingWorker) {
+          refreshing = true;
+          window.location.reload();
+        }
       }
 
-      window.addEventListener("load", async () => {
+      if (updateNowBtn) {
+        updateNowBtn.addEventListener("click", applyAppUpdate);
+      }
+
+      async function checkRemoteVersion() {
         try {
-          const reg = await navigator.serviceWorker.register(
-            `/thc-menu/sw.js?v=${encodeURIComponent(SW_VERSION)}`,
-            { scope: "/thc-menu/", updateViaCache: "none" }
-          );
-          await reg.update().catch(() => {});
-          if (reg.waiting && navigator.serviceWorker.controller) showUpdatePrompt(reg.waiting);
-
-          reg.addEventListener("updatefound", () => {
-            const installing = reg.installing;
-            if (!installing) return;
-            installing.addEventListener("statechange", () => {
-              if (installing.state === "installed" && navigator.serviceWorker.controller) showUpdatePrompt(installing);
-            });
-          });
-
-          document.addEventListener("visibilitychange", () => {
-            if (document.visibilityState === "visible") reg.update().catch(() => {});
-          });
+          const res = await fetch(`/thc-menu/version.json?t=${Date.now()}`, { cache: "no-store" });
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data && data.build && String(data.build) !== APP_BUILD_ID) {
+            showUpdatePrompt(null, `Build ${data.build} is live — tap Update Now to load.`);
+          }
         } catch (_e) {}
-      });
+      }
+
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.addEventListener("controllerchange", () => {
+          if (refreshing) return;
+          refreshing = true;
+          window.location.reload();
+        });
+
+        window.addEventListener("load", async () => {
+          try {
+            const reg = await navigator.serviceWorker.register(
+              `/thc-menu/sw.js?v=${encodeURIComponent(SW_VERSION)}`,
+              { scope: "/thc-menu/", updateViaCache: "none" }
+            );
+            await reg.update().catch(() => {});
+            if (reg.waiting && navigator.serviceWorker.controller) {
+              showUpdatePrompt(reg.waiting, "A newer version of THC is ready.");
+            }
+
+            reg.addEventListener("updatefound", () => {
+              const installing = reg.installing;
+              if (!installing) return;
+              installing.addEventListener("statechange", () => {
+                if (installing.state === "installed" && navigator.serviceWorker.controller) {
+                  showUpdatePrompt(installing, "A newer version of THC is ready.");
+                }
+              });
+            });
+
+            document.addEventListener("visibilitychange", () => {
+              if (document.visibilityState === "visible") {
+                reg.update().catch(() => {});
+                checkRemoteVersion();
+              }
+            });
+          } catch (_e) {}
+          checkRemoteVersion();
+        });
+      } else {
+        window.addEventListener("load", checkRemoteVersion);
+      }
     })();
   </script>
 
@@ -2403,7 +2540,7 @@
       const apkUrls = {
         cashier: "https://github.com/weaver555/thc-cashier/releases/latest/download/app-debug.apk",
         rider: "https://github.com/weaver555/thc-rider/releases/latest/download/app-debug.apk",
-        manager: "https://github.com/weaver555/thc-cashier/releases/latest/download/app-debug.apk",
+        manager: "https://github.com/weaver555/thc-manager/releases/latest/download/app-debug.apk",
         customer: "https://github.com/weaver555/thc-cashier/releases/latest/download/app-debug.apk"
       };
       const apkUrl = apkUrls[page] || apkUrls.customer;
