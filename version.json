@@ -1,7 +1,7 @@
 {
   "app": "THC Burger Project PH",
-  "build": "2026-12-31-strict-v1",
-  "updated_at": "2026-12-31T01:23:00-08:00",
-  "sw_version": "2026-12-31-01",
-  "notes": "Strict flavor/item/payment availability enforcement, live Realtime sync, and checkout sold-out cleanup."
+  "build": "2026-12-31-strict-v2",
+  "updated_at": "2026-12-31T01:47:00-08:00",
+  "sw_version": "2026-12-31-02",
+  "notes": "Lazy Leaflet loading, delegated events, debounced Realtime/polling sync, non-blocking precache, and navigation preload."
 }
