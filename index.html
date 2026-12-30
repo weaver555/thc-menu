@@ -1959,16 +1959,30 @@
                 ? `<div class="rounded-2xl bg-white border border-amber-900/15 p-8 text-center text-sm text-stone-500">No delivery orders marked <strong>Ready</strong> yet.</div>`
                 : riderDeliveries.map((ord) => {
                   const rStat = String(ord.rider_status || "unassigned").toLowerCase();
+                  const badgeLabel =
+                    rStat === "on_the_way" || rStat === "on the way"
+                      ? "ON THE WAY"
+                      : rStat === "received"
+                        ? "RECEIVED"
+                        : rStat === "done"
+                          ? "DELIVERED"
+                          : String(ord.status || "READY").replace(/_/g, " ").toUpperCase();
+                  const badgeTone =
+                    rStat === "on_the_way" || rStat === "on the way"
+                      ? "bg-sky-50 text-sky-700 border-sky-200"
+                      : rStat === "received"
+                        ? "bg-amber-50 text-amber-800 border-amber-200"
+                        : statusBadgeClass(ord.status);
                   const items = extractOrderItems(ord);
                   return `
                     <div class="rounded-2xl bg-white border border-sky-200 p-4 space-y-3 shadow-sm">
-                      <div class="flex justify-between gap-2">
+                      <div class="flex justify-between items-start gap-2">
                         <div>
                           <div class="text-base font-extrabold text-[#1f1914]">#${escapeHtml(ord.order_number)} • ${escapeHtml(ord.customer_name)}</div>
                           <div class="text-xs text-stone-600 font-semibold">${escapeHtml(ord.phone || "")}</div>
                           <div class="text-xs text-amber-800">${escapeHtml(ord.delivery_location || "")} — ${escapeHtml(ord.delivery_address || "")}</div>
                         </div>
-                        <span class="px-2.5 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(ord.status)}">${escapeHtml(rStat === "on_the_way" ? "ON THE WAY" : ord.status)}</span>
+                        <span class="px-2.5 py-1 rounded-full text-xs font-bold border shrink-0 ${badgeTone}">${escapeHtml(badgeLabel)}</span>
                       </div>
                       ${items.length > 0 ? `
                         <div class="bg-[#fbf7f0] rounded-xl p-2.5 border border-amber-900/10 text-xs text-stone-700 space-y-0.5">
@@ -2436,8 +2450,8 @@
 
   <script>
     (function () {
-      const APP_BUILD_ID = "2026-12-30-anim-v1";
-      const SW_VERSION = "2026-12-30-01";
+      const APP_BUILD_ID = "2026-12-30-anim-v2";
+      const SW_VERSION = "2026-12-30-02";
       const updateBanner = document.getElementById("thc-update-banner");
       const updateDetail = document.getElementById("thc-update-detail");
       const updateNowBtn = document.getElementById("thc-update-now-btn");
