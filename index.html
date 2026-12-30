@@ -71,7 +71,6 @@
       margin-top: -4px;
     }
 
-    /* Subtle high-tech skeleton loader */
     .thc-skel-card {
       border-radius: 16px;
       padding: 16px;
@@ -96,7 +95,6 @@
     }
     @keyframes thc-scan { 100% { transform: translateX(100%); } }
 
-    /* Precision HUD order confirmation check */
     .thc-hud-check { width: 58px; height: 58px; margin: 0 auto 6px; display: block; }
     .thc-hud-ring {
       fill: none; stroke: #059669; stroke-width: 3.2;
@@ -112,7 +110,6 @@
     }
     @keyframes thc-stroke { to { stroke-dashoffset: 0; } }
 
-    /* Cashier Paid / Complete state lock */
     .thc-btn-locked {
       background-color: #059669 !important;
       color: #ffffff !important;
@@ -184,6 +181,14 @@
         "Buttered Garlic", "Yangnyeom", "Jack Daniels", "Snow Cheese"
       ];
 
+      function normalizeFlavorKey(name) {
+        return String(name || "")
+          .trim()
+          .toLowerCase()
+          .replace(/[_-]+/g, " ")
+          .replace(/\s+/g, " ");
+      }
+
       function safeGetStorage(key) {
         try { return localStorage.getItem(key); } catch (_e) { return null; }
       }
@@ -252,7 +257,7 @@
         const saved = readJsonStorage(STORAGE_KEYS.FLAVORS, null);
         if (saved && typeof saved === "object") {
           WING_FLAVORS.forEach((fl) => {
-            const matchKey = Object.keys(saved).find((k) => k.trim().toLowerCase() === fl.toLowerCase());
+            const matchKey = Object.keys(saved).find((k) => normalizeFlavorKey(k) === normalizeFlavorKey(fl));
             if (matchKey !== undefined) base[fl] = saved[matchKey] !== false;
           });
         }
@@ -401,11 +406,10 @@
       }
 
       function isFlavorAvailable(flavor) {
-        const target = String(flavor || "").trim().toLowerCase();
+        const target = normalizeFlavorKey(flavor);
         if (!target) return true;
         const map = state?.flavorAvailability || {};
-        if (Object.prototype.hasOwnProperty.call(map, flavor)) return map[flavor] !== false;
-        const matchedKey = Object.keys(map).find((k) => k.trim().toLowerCase() === target);
+        const matchedKey = Object.keys(map).find((k) => normalizeFlavorKey(k) === target);
         return matchedKey !== undefined ? map[matchedKey] !== false : true;
       }
 
@@ -419,21 +423,38 @@
           .filter(Boolean);
       }
 
-      function findSoldOutInCart(cartItems) {
-        const issues = [];
+      function getCartFlavorConflicts(cartItems) {
+        const conflicts = [];
+        const conflictKeys = new Set();
         (cartItems || []).forEach((item) => {
           const menuMatch = state.menu.find((m) => m.sku === item.sku);
           if (menuMatch && menuMatch.available === false) {
-            issues.push(`${item.name || menuMatch.name || item.sku} is Sold Out`);
+            conflicts.push(`${item.name || menuMatch.name || item.sku} (Item Sold Out)`);
+            conflictKeys.add(item.cartKey);
           }
-          const flavors = parseFlavorsList(item.flavor || item.flavors || "");
+          const flavors = parseFlavorsList(item.flavor ?? item.flavors ?? "");
           flavors.forEach((fl) => {
             if (!isFlavorAvailable(fl)) {
-              issues.push(`${item.name || "Item"} — ${fl} is Sold Out`);
+              conflicts.push(`${item.name || "Item"} — ${fl} (Sold Out)`);
+              conflictKeys.add(item.cartKey);
             }
           });
         });
-        return issues;
+        return { conflicts, conflictKeys };
+      }
+
+      function findSoldOutInCart(cartItems) {
+        return getCartFlavorConflicts(cartItems).conflicts;
+      }
+
+      function removeSoldOutFromCart() {
+        const { conflictKeys } = getCartFlavorConflicts(state.cart);
+        if (conflictKeys.size === 0) return;
+        state.cart = state.cart.filter((c) => !conflictKeys.has(c.cartKey));
+        if (state.cart.length === 0) state.checkoutOpen = false;
+        state.checkoutError = "";
+        render();
+        setToast("Removed sold-out items/flavors from your basket.");
       }
 
       function ensureValidPaymentMethod() {
@@ -798,6 +819,7 @@
       };
 
       let supabaseClient = null;
+      let availabilityChannel = null;
       let trackingChannel = null;
       let trackingPollTimer = null;
       let staffRealtimeChannel = null;
@@ -917,6 +939,25 @@
         ensureValidPaymentMethod();
       }
 
+      function subscribeAvailabilityRealtime() {
+        if (!supabaseClient || !state.liveMode || availabilityChannel) return;
+        availabilityChannel = supabaseClient.channel("thc-availability-live")
+          .on("postgres_changes", { event: "*", schema: "public", table: "flavor_availability" }, async () => {
+            await syncPublicFlavorAvailability();
+            render();
+          })
+          .on("postgres_changes", { event: "*", schema: "public", table: "payment_methods" }, async () => {
+            await loadPublicPaymentMethods();
+            ensureValidPaymentMethod();
+            render();
+          })
+          .on("postgres_changes", { event: "*", schema: "public", table: "store_status" }, async () => {
+            await loadStoreStatus();
+            render();
+          })
+          .subscribe();
+      }
+
       async function initSupabase(silent) {
         state.menuLoading = true;
         try {
@@ -926,6 +967,7 @@
           state.staffSession = sessData?.session || null;
           if (state.staffSession && state.entryPortal !== "customer") await verifyStaffRole();
           await refreshLiveAvailability();
+          subscribeAvailabilityRealtime();
         } catch (_err) {
           state.liveMode = false;
         } finally {
@@ -949,7 +991,6 @@
           const dbSkus = new Set(dbItems.map((i) => i.sku));
           const extras = state.menu.filter((m) => !dbSkus.has(m.sku));
           state.menu = [...dbItems, ...extras];
-          render();
         } catch (_e) {}
       }
 
@@ -1055,7 +1096,7 @@
           data.forEach((r) => {
             const rawName = String(r?.flavor || r?.name || "").trim();
             if (!rawName) return;
-            const matched = WING_FLAVORS.find((fl) => fl.toLowerCase() === rawName.toLowerCase());
+            const matched = WING_FLAVORS.find((fl) => normalizeFlavorKey(fl) === normalizeFlavorKey(rawName));
             if (matched) next[matched] = r.available !== false;
           });
           state.flavorAvailability = next;
@@ -1097,10 +1138,11 @@
       }
 
       async function staffToggleFlavor(flavor, nextAvail) {
-        const matched = WING_FLAVORS.find((fl) => fl.toLowerCase() === String(flavor || "").toLowerCase()) || flavor;
+        const matched = WING_FLAVORS.find((fl) => normalizeFlavorKey(fl) === normalizeFlavorKey(flavor)) || flavor;
         if (!Object.prototype.hasOwnProperty.call(state.flavorAvailability, matched)) return;
         if (supabaseClient && state.liveMode) {
-          try { await supabaseClient.rpc("staff_set_flavor_availability", { p_flavor: matched, p_available: nextAvail }); } catch (_e) {}
+          const { error } = await supabaseClient.rpc("staff_set_flavor_availability", { p_flavor: matched, p_available: nextAvail });
+          if (error) { setToast("Could not sync flavor to database: " + error.message); return; }
         }
         state.flavorAvailability = { ...state.flavorAvailability, [matched]: nextAvail };
         writeJsonStorage(STORAGE_KEYS.FLAVORS, state.flavorAvailability);
@@ -1514,9 +1556,9 @@
         try {
           const prevPayment = form.paymentMethod;
           await refreshLiveAvailability();
-          const soldOutIssues = findSoldOutInCart(state.cart);
+          const { conflicts: soldOutIssues } = getCartFlavorConflicts(state.cart);
           if (soldOutIssues.length > 0) {
-            state.checkoutError = "Sold out in basket: " + soldOutIssues.join("; ") + ". Remove or change those items.";
+            state.checkoutError = "Sold out in basket: " + soldOutIssues.join("; ") + ". Tap Remove Sold-Out first.";
             render();
             return;
           }
@@ -2317,7 +2359,8 @@
         const tenderNum = Number(f.cashTenderAmount);
         const hasTender = isCash && String(f.cashTenderAmount || "").trim() !== "" && Number.isFinite(tenderNum);
         const estChange = hasTender ? Math.max(0, tenderNum - estimatedTotal) : 0;
-        const hasBasketSoldOut = findSoldOutInCart(state.cart).length > 0;
+        const { conflicts: soldOutConflicts } = getCartFlavorConflicts(state.cart);
+        const hasBasketSoldOut = soldOutConflicts.length > 0;
 
         return `
           <div class="fixed inset-0 z-40 bg-stone-950/65 overflow-y-auto p-3 flex justify-center items-start scroll-smooth-ios">
@@ -2424,6 +2467,12 @@
                 </div>
               ` : ""}
               <input id="input-order-notes" type="text" value="${escapeHtml(f.notes)}" placeholder="Rider notes / gate or landmark (optional)" class="tap-target w-full rounded-xl bg-[#fbf7f0] border border-amber-900/20 px-3.5 text-sm text-[#1f1914]" />
+              ${hasBasketSoldOut ? `
+                <div class="rounded-xl bg-rose-50 border border-rose-300 p-3 flex items-center justify-between gap-2 text-xs">
+                  <div class="text-rose-800 font-bold leading-snug">${escapeHtml(soldOutConflicts.join(" • "))}</div>
+                  <button type="button" id="btn-remove-soldout" class="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-extrabold shrink-0">Remove Sold-Out</button>
+                </div>
+              ` : ""}
               ${state.checkoutError ? `<p class="text-xs text-rose-700 font-semibold">${escapeHtml(state.checkoutError)}</p>` : ""}
               <button type="submit" ${state.submittingOrder || hasBasketSoldOut ? "disabled" : ""} class="tap-target w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm flex items-center justify-between px-5 shadow-sm disabled:opacity-60">
                 <span>${state.submittingOrder ? "Placing Order..." : hasBasketSoldOut ? "Sold Out Item in Basket" : "Place Order"}</span>
@@ -2459,11 +2508,11 @@
         if ($("btn-confirm-flavor")) $("btn-confirm-flavor").onclick = () => addToCart(state.flavorModalItem, state.pickedFlavors);
         if ($("btn-open-checkout")) $("btn-open-checkout").onclick = async () => {
           state.checkoutError = "";
+          await refreshLiveAvailability();
           state.checkoutOpen = true;
           render();
-          await refreshLiveAvailability();
-          render();
         };
+        if ($("btn-remove-soldout")) $("btn-remove-soldout").onclick = removeSoldOutFromCart;
         if ($("btn-close-checkout")) $("btn-close-checkout").onclick = () => { clearProofPreview(); state.checkoutOpen = false; render(); };
         if ($("btn-add-more-items")) $("btn-add-more-items").onclick = () => { state.checkoutOpen = false; render(); };
         document.querySelectorAll(".btn-cart-qty").forEach((b) => b.onclick = () => updateCartQty(b.dataset.cartKey, Number(b.dataset.delta || 0)));
@@ -2591,7 +2640,7 @@
 
   <script>
     (function () {
-      const APP_BUILD_ID = "2026-12-30-anim-v3";
+      const APP_BUILD_ID = "2026-12-31-strict-v1";
       const SW_VERSION = "2026-12-30-03";
       const updateBanner = document.getElementById("thc-update-banner");
       const updateDetail = document.getElementById("thc-update-detail");
